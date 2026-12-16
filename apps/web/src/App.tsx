@@ -27,6 +27,18 @@ const DEFAULT_SOURCE = `int main() {
 }
 `;
 
+type View = 'workspace' | 'concurrency' | 'scheduler' | 'paging' | 'files' | 'tutorials';
+
+/** The workspace and the full-width labs, in the order they appear as tabs. */
+const VIEWS = [
+  { id: 'workspace', label: 'Workspace', testId: 'toggle-workspace' },
+  { id: 'concurrency', label: 'Concurrency', testId: 'toggle-concurrency' },
+  { id: 'scheduler', label: 'Scheduler', testId: 'toggle-scheduler' },
+  { id: 'paging', label: 'Virtual memory', testId: 'toggle-paging' },
+  { id: 'files', label: 'Files', testId: 'toggle-files' },
+  { id: 'tutorials', label: 'Tutorials', testId: 'toggle-tutorials' },
+] as const satisfies ReadonlyArray<{ id: View; label: string; testId: string }>;
+
 const FILE = 'main.c';
 const SHARE_PREFIX = 'src=';
 
@@ -68,9 +80,7 @@ function buildDebugProgram(compilation: CompilationResult): DebugProgram | null 
 }
 
 export function App() {
-  const [view, setView] = useState<
-    'workspace' | 'concurrency' | 'scheduler' | 'paging' | 'files' | 'tutorials'
-  >('workspace');
+  const [view, setView] = useState<View>('workspace');
   const [source, setSource] = useState<string>(loadInitialSource);
   const [compilation, setCompilation] = useState<CompilationResult | null>(null);
   const [output, setOutput] = useState('');
@@ -212,8 +222,10 @@ export function App() {
   return (
     <div className="app">
       <header className="topbar">
-        <h1>NovaOS</h1>
-        <span className="tag">deterministic OS laboratory</span>
+        <div className="brand">
+          <h1>NovaOS</h1>
+          <span className="tag">deterministic OS laboratory</span>
+        </div>
         <div className="toolbar">
           <select
             className="gallery"
@@ -231,6 +243,7 @@ export function App() {
               </option>
             ))}
           </select>
+          <span className="rule" aria-hidden="true" />
           <button className="primary" onClick={compile} data-testid="compile">
             Compile
           </button>
@@ -240,51 +253,31 @@ export function App() {
           <button onClick={startDebug} data-testid="debug">
             Debug
           </button>
-          <button onClick={share} data-testid="share">
+          <button className="ghost" onClick={share} data-testid="share">
             Share
-          </button>
-          <button
-            className={view === 'concurrency' ? 'primary' : undefined}
-            onClick={() => setView((v) => (v === 'concurrency' ? 'workspace' : 'concurrency'))}
-            data-testid="toggle-concurrency"
-            aria-pressed={view === 'concurrency'}
-          >
-            {view === 'concurrency' ? '← Workspace' : 'Concurrency Lab'}
-          </button>
-          <button
-            className={view === 'scheduler' ? 'primary' : undefined}
-            onClick={() => setView((v) => (v === 'scheduler' ? 'workspace' : 'scheduler'))}
-            data-testid="toggle-scheduler"
-            aria-pressed={view === 'scheduler'}
-          >
-            {view === 'scheduler' ? '← Workspace' : 'Scheduler Lab'}
-          </button>
-          <button
-            className={view === 'paging' ? 'primary' : undefined}
-            onClick={() => setView((v) => (v === 'paging' ? 'workspace' : 'paging'))}
-            data-testid="toggle-paging"
-            aria-pressed={view === 'paging'}
-          >
-            {view === 'paging' ? '← Workspace' : 'Paging'}
-          </button>
-          <button
-            className={view === 'files' ? 'primary' : undefined}
-            onClick={() => setView((v) => (v === 'files' ? 'workspace' : 'files'))}
-            data-testid="toggle-files"
-            aria-pressed={view === 'files'}
-          >
-            {view === 'files' ? '← Workspace' : 'Files'}
-          </button>
-          <button
-            className={view === 'tutorials' ? 'primary' : undefined}
-            onClick={() => setView((v) => (v === 'tutorials' ? 'workspace' : 'tutorials'))}
-            data-testid="toggle-tutorials"
-            aria-pressed={view === 'tutorials'}
-          >
-            {view === 'tutorials' ? '← Workspace' : 'Guided Tutorials'}
           </button>
         </div>
       </header>
+
+      {/*
+        Where you are belongs on its own line. These used to be five more
+        buttons in the toolbar, identical to the four verbs beside them, and
+        the row wrapped onto a second line at anything under a wide window.
+      */}
+      <nav className="viewtabs" role="tablist" aria-label="Workspace and labs">
+        {VIEWS.map((v) => (
+          <button
+            key={v.id}
+            role="tab"
+            className="viewtab"
+            aria-selected={view === v.id}
+            data-testid={v.testId}
+            onClick={() => setView(v.id)}
+          >
+            {v.label}
+          </button>
+        ))}
+      </nav>
 
       {view === 'concurrency' && <ConcurrencyLab />}
       {view === 'scheduler' && <SchedulerComparison />}
@@ -302,7 +295,10 @@ export function App() {
       <div className="layout" style={view !== 'workspace' ? { display: 'none' } : undefined}>
         <div className="column">
           <div className="panel" style={{ flex: 1, minHeight: 0 }}>
-            <div className="panel-title">Editor: {FILE}</div>
+            <div className="panel-title">
+              Editor
+              <span className="detail">{FILE}</span>
+            </div>
             <div style={{ flex: 1, minHeight: 0 }} data-testid="editor">
               <CodeEditor
                 value={source}
@@ -315,10 +311,30 @@ export function App() {
             </div>
           </div>
           <div className="panel">
-            <div className="panel-title">Output {runStatus && `· ${runStatus}`}</div>
-            <div className="terminal" data-testid="output">
-              {output || '(no output yet. Press Run.)'}
+            <div className="panel-title">
+              Output
+              {runStatus ? <span className="detail">{runStatus}</span> : null}
             </div>
+            {/*
+              Program output is machine-produced, so it keeps the monospace
+              terminal. An empty run is not output, so it does not pretend to
+              be: it says what will land here and how to make it happen.
+            */}
+            {output ? (
+              <div className="terminal" data-testid="output">
+                {output}
+              </div>
+            ) : (
+              <div className="panel-body is-empty" data-testid="output">
+                <div className="empty-state">
+                  <span className="glyph">›</span>
+                  <span className="title">Nothing printed yet</span>
+                  <span className="hint">
+                    Press Run. Whatever the program writes appears here, exactly as the VM emits it.
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
         </div>
 

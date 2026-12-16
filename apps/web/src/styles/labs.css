@@ -1,0 +1,498 @@
+/* labs view styles. Owned by this file; shared tokens live in ../styles.css. */
+
+/*
+ * A lab is a whole page rather than a column of panels: the header names the
+ * page and stays put, and only the body below it scrolls.
+ */
+.conc-lab > .lab-header {
+  flex: 0 0 auto;
+}
+
+.conc-lab > .panel-body {
+  padding: 16px 16px 28px;
+}
+
+/*
+ * An in-body section head. `.lab-header` names the view; this names a block
+ * inside it, one step down in weight, with the same trailing `.detail` idiom
+ * the panel titles use for counts and filenames.
+ */
+.lab-section {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 28px 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.lab-section .detail {
+  color: var(--text-faint);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+/* Explanatory prose under a section head: dim, and measured for reading. */
+.lab-note {
+  margin: 0 0 10px;
+  max-width: 88ch;
+  color: var(--text-dim);
+}
+
+/* Machine values quoted inline in lab prose. */
+.conc-lab code {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text);
+}
+
+.conc-lab .conc-controls {
+  align-items: center;
+  gap: 20px;
+}
+
+/* ---- Concurrency: the before/after pair ------------------------------- */
+
+/*
+ * The two cards are one comparison, so they carry identical rows in identical
+ * places and differ only in the rail down their edge and the state badge. The
+ * eye reads across, not down.
+ */
+.race-card {
+  background: var(--surface);
+  border-radius: var(--r-md);
+  border-left-width: 2px;
+  padding: 12px 14px 6px;
+}
+
+.race-card.is-correct {
+  border-left-color: var(--green);
+}
+
+.race-card.is-faulted {
+  border-left-color: var(--red);
+}
+
+.race-card-head {
+  gap: 12px;
+  margin-bottom: 2px;
+}
+
+.race-card-head h4 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.race-card-head .detail {
+  color: var(--text-faint);
+  font-weight: 400;
+}
+
+/* A ledger, not three loose columns: label left, value flush right. */
+.race-stats {
+  display: block;
+  margin: 0;
+}
+
+.race-stats .stat {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.race-stats .stat:last-child {
+  border-bottom: none;
+}
+
+.race-stats dt,
+.race-stats dd {
+  margin: 0;
+}
+
+.stat-label {
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.race-stats .stat-value {
+  font-family: var(--mono);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+/* The one number the comparison is actually about. */
+.race-stats .stat.lead .stat-label {
+  color: var(--text);
+  font-weight: 550;
+}
+
+.race-stats .stat.lead .stat-value {
+  font-size: 24px;
+  font-weight: 550;
+  line-height: 1.15;
+}
+
+.stat-value.is-good {
+  color: var(--green);
+}
+
+.stat-value.is-bad {
+  color: var(--red);
+}
+
+/* ---- Concurrency: the interleaving trace ------------------------------ */
+
+.race-trace {
+  max-height: 340px;
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+
+/* The sticky header needs an opaque backing and a rule that travels with it,
+   since a collapsed border does not paint on a sticky cell. */
+.race-trace th {
+  z-index: 1;
+  background: var(--surface-2);
+  box-shadow: inset 0 -1px 0 var(--border);
+}
+
+/*
+ * A stale write is a state, not an alarm. The row steps up one surface, takes
+ * a rail in the margin, and says what happened in words - rather than being
+ * washed in red until the numbers themselves are hard to read.
+ */
+.race-trace tr.stale-write td {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.race-trace tr.stale-write td:first-child {
+  box-shadow: inset 2px 0 0 var(--red);
+}
+
+.race-trace tbody tr.stale-write:hover td {
+  background: var(--surface-3);
+}
+
+.race-trace .trace-note {
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+
+.race-trace tr.stale-write .trace-note {
+  color: var(--red);
+}
+
+/* ---- Files ------------------------------------------------------------ */
+
+.files-lab .conc-controls {
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.files-lab .conc-controls input[type='text'] {
+  width: 180px;
+  font-family: var(--mono);
+}
+
+.files-lab .lab-figure {
+  margin: 12px 0 16px;
+}
+
+.files-lab .entry-name {
+  color: var(--text);
+}
+
+.files-lab td.actions,
+.files-lab th.actions {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.row-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.row-actions button {
+  padding: 2px 8px;
+  font-size: 11.5px;
+}
+
+/* A small editable buffer. The shared `textarea.editor` is the full-height
+   code surface, which is far too much chrome for two lines of file content. */
+.file-content {
+  display: block;
+  width: 100%;
+  min-height: 72px;
+  resize: vertical;
+  padding: 8px 10px;
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.file-content:hover {
+  border-color: var(--border-strong);
+}
+
+/* A captioned block of machine output: a panel title strip over a pre. */
+.lab-figure {
+  margin: 0 0 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  overflow: hidden;
+}
+
+.lab-figure .panel-title {
+  background: var(--surface-2);
+}
+
+.lab-figure .terminal,
+.lab-figure .tutorial-source {
+  max-height: 240px;
+  min-height: 0;
+  margin: 0;
+  overflow: auto;
+  border: none;
+  border-radius: 0;
+}
+
+/* ---- Guided tutorials ------------------------------------------------- */
+
+.tutorial-grid {
+  align-items: start;
+  gap: 0;
+  grid-template-columns: 232px minmax(0, 1fr);
+}
+
+.tutorial-sidebar {
+  position: sticky;
+  top: 0;
+  padding-right: 20px;
+  border-right: 1px solid var(--border);
+}
+
+.tutorial-sidebar select.gallery {
+  width: 100%;
+}
+
+.tutorial-summary {
+  margin: 10px 0 0;
+  color: var(--text-dim);
+}
+
+.tutorial-progress {
+  margin: 10px 0 0;
+  color: var(--text-faint);
+  font-size: 12px;
+}
+
+.progress-track {
+  height: 3px;
+  margin: 0 0 6px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.tutorial-sidebar .lab-section {
+  margin: 18px 0 2px;
+}
+
+/* The step list is navigation: one hit area per row, one selected row. */
+.tutorial-steps {
+  margin: 6px 0 0;
+}
+
+.tutorial-steps li {
+  margin: 1px 0;
+}
+
+.tutorial-step-link {
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--r-sm);
+  color: var(--text-dim);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.tutorial-step-link:hover:not(:disabled) {
+  background: var(--surface-2);
+  border-color: transparent;
+  color: var(--text);
+}
+
+.tutorial-step-link.active,
+.tutorial-step-link[aria-current='true'] {
+  background: var(--accent-dim);
+  border-color: transparent;
+  box-shadow: inset 2px 0 0 var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.tutorial-step-link .statebadge {
+  flex: 0 0 auto;
+}
+
+.tutorial-step-link[aria-current='true'] .statebadge:not(.loaded) {
+  background: var(--accent-dim);
+  border-color: rgba(110, 160, 255, 0.4);
+  color: var(--accent);
+}
+
+.tutorial-step-title {
+  min-width: 0;
+}
+
+/* The viewer is a document: an eyebrow, a title, a measure, then the tools. */
+.tutorial-viewer {
+  min-width: 0;
+  padding-left: 20px;
+}
+
+.tutorial-eyebrow {
+  margin: 0 0 2px;
+  color: var(--text-faint);
+  font-size: 12px;
+}
+
+.tutorial-viewer h3 {
+  margin: 0 0 8px;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.tutorial-explanation {
+  margin: 0 0 16px;
+  max-width: 72ch;
+  line-height: 1.65;
+}
+
+.tutorial-actions {
+  align-items: center;
+  margin: 0 0 16px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.tutorial-step-nav {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.tutorial-checkpoints {
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.tutorial-checkpoints li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.tutorial-checkpoints li:last-child {
+  border-bottom: none;
+}
+
+.tutorial-checkpoints .statebadge {
+  flex: 0 0 auto;
+  min-width: 44px;
+  text-align: center;
+}
+
+.checkpoint-body {
+  min-width: 0;
+}
+
+.checkpoint-detail {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-faint);
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+.tutorial-hint-toggle {
+  margin-top: 16px;
+}
+
+.tutorial-hints {
+  list-style: none;
+  max-width: 72ch;
+  margin: 8px 0 0;
+  padding: 0;
+}
+
+.tutorial-hints li {
+  margin-bottom: 8px;
+  padding: 2px 0 2px 12px;
+  border-left: 2px solid var(--border-strong);
+  color: var(--text-dim);
+}
+
+/* ---- Control-flow graph ----------------------------------------------- */
+
+.cfg-function {
+  margin-bottom: 18px;
+}
+
+.cfg-function:last-child {
+  margin-bottom: 0;
+}
+
+/* A function signature is code, so it keeps the machine's typeface. */
+.cfg-func {
+  margin: 0 0 6px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.cfg-func .params {
+  color: var(--text-dim);
+  font-weight: 400;
+}
+
+.cfg-block-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.cfg-block-count {
+  color: var(--text-faint);
+  font-size: 11.5px;
+}

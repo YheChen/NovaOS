@@ -19,6 +19,16 @@ export interface DebugActions {
 
 const REG_KEYS = ['r0', 'r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'r7', 'pc', 'sp', 'bp', 'ir'] as const;
 
+/** Why the session is sitting where it is, said in words rather than in a tag. */
+const PAUSE_REASONS: Record<DebuggerSnapshot['pauseReason'], string> = {
+  entry: 'paused at the entry point',
+  step: 'paused after a step',
+  breakpoint: 'stopped at a breakpoint',
+  exception: 'stopped by an exception',
+  paused: 'paused',
+  terminated: 'the program has exited',
+};
+
 export function DebuggerPanel({
   snapshot,
   previousRegisters,
@@ -42,9 +52,17 @@ export function DebuggerPanel({
 
   if (!snapshot) {
     return (
-      <div className="panel" style={{ flex: 1 }}>
+      <div className="panel" style={{ flex: 1, minHeight: 0 }}>
         <div className="panel-title">Debugger</div>
-        <div className="panel-body empty">Press “Debug” to start a paused session at entry.</div>
+        <div className="panel-body is-empty">
+          <div className="empty-state">
+            <span className="glyph">▸</span>
+            <span className="title">No debug session</span>
+            <span className="hint">
+              Press Debug to pause the program at its entry point, then walk it one step at a time.
+            </span>
+          </div>
+        </div>
       </div>
     );
   }
@@ -55,13 +73,14 @@ export function DebuggerPanel({
   return (
     <div className="panel" style={{ flex: 1, minHeight: 0 }}>
       <div className="panel-title">
-        Debugger <span className={`statebadge ${snapshot.state}`}>{snapshot.state}</span>{' '}
-        <span className="muted">({snapshot.pauseReason})</span>
+        Debugger
+        <span className={`statebadge ${snapshot.state}`}>{snapshot.state}</span>
+        <span className="detail">{PAUSE_REASONS[snapshot.pauseReason]}</span>
       </div>
       <div className="panel-body" style={{ flex: 1 }}>
-        <div className="toolbar" style={{ marginBottom: 8 }}>
+        <div className="debug-controls">
           <button onClick={actions.stepInstruction} disabled={done}>
-            Step instr
+            Step instruction
           </button>
           <button onClick={actions.stepLine} disabled={done}>
             Step over
@@ -91,8 +110,10 @@ export function DebuggerPanel({
               return (
                 <tr key={k} className={changed ? 'reg-changed' : undefined}>
                   <th>{k.toUpperCase()}</th>
-                  <td>{snapshot.registers[k]}</td>
-                  <td className="muted">0x{snapshot.registers[k].toString(16)}</td>
+                  <td className="num">{snapshot.registers[k]}</td>
+                  <td className="num muted">
+                    0x{(snapshot.registers[k] >>> 0).toString(16).padStart(8, '0')}
+                  </td>
                 </tr>
               );
             })}
@@ -101,13 +122,13 @@ export function DebuggerPanel({
 
         <h4 className="muted">Call stack</h4>
         {snapshot.callStack.length === 0 ? (
-          <p className="empty">(empty)</p>
+          <p className="empty">No frames yet.</p>
         ) : (
           <table>
             <tbody>
               {snapshot.callStack.map((f) => (
                 <tr key={f.index}>
-                  <td>#{f.index}</td>
+                  <td className="muted">#{f.index}</td>
                   <td>{f.functionName}</td>
                   <td className="muted">line {f.sourceLine ?? '?'}</td>
                 </tr>
@@ -133,18 +154,12 @@ export function DebuggerPanel({
           }}
         >
           <input
+            type="text"
+            className="watch-input"
             value={watchInput}
             onChange={(e) => setWatchInput(e.target.value)}
             placeholder="e.g. R0, mem[SP], BP - SP"
-            style={{
-              width: '100%',
-              background: 'var(--bg)',
-              color: 'var(--text)',
-              border: '1px solid var(--border)',
-              borderRadius: 4,
-              padding: '4px 6px',
-              fontFamily: 'var(--mono)',
-            }}
+            aria-label="Add a watch expression"
           />
         </form>
         {snapshot.watches.length > 0 && (
@@ -153,7 +168,7 @@ export function DebuggerPanel({
               {snapshot.watches.map((w) => (
                 <tr key={w.expression}>
                   <td>{w.expression}</td>
-                  <td>{w.available ? w.value : '<unavailable>'}</td>
+                  <td className="num">{w.available ? w.value : 'n/a'}</td>
                 </tr>
               ))}
             </tbody>
@@ -161,9 +176,16 @@ export function DebuggerPanel({
         )}
 
         <h4 className="muted">Timeline</h4>
-        <p>
-          step <strong>{snapshot.timeline.cursor}</strong>
-          {totalSteps > 0 ? ` / ${totalSteps}` : ''} · {snapshot.timeline.eventCount} events
+        <p className="muted">
+          Step <span className="val">{snapshot.timeline.cursor}</span>
+          {totalSteps > 0 && (
+            <>
+              {' of '}
+              <span className="val">{totalSteps}</span>
+            </>
+          )}
+          {' · '}
+          <span className="val">{snapshot.timeline.eventCount}</span> events recorded
         </p>
         {totalSteps > 0 && (
           <input
@@ -190,9 +212,7 @@ export function DebuggerPanel({
 function SourceView({ source, currentLine }: { source: string; currentLine: number | null }) {
   const lines = source.split('\n');
   return (
-    <pre
-      style={{ border: '1px solid var(--border)', borderRadius: 4, padding: 8, marginBottom: 8 }}
-    >
+    <pre className="source-view">
       {lines.map((text, i) => {
         const n = i + 1;
         return (

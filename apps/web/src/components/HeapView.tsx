@@ -18,12 +18,19 @@ export function HeapView({ view }: { view: HeapViewData }) {
         ))}
       </div>
       <table>
+        <thead>
+          <tr>
+            <th className="num">Address</th>
+            <th className="num">Size</th>
+            <th>State</th>
+          </tr>
+        </thead>
         <tbody>
           {view.blocks.map((b, i) => (
             <tr key={i}>
-              <td className="muted">0x{b.start.toString(16).padStart(4, '0')}</td>
-              <td>{b.size}B</td>
-              <td className="muted">{b.free ? 'free' : 'allocated'}</td>
+              <td className="num muted">0x{b.start.toString(16).padStart(4, '0')}</td>
+              <td className="num">{b.size}B</td>
+              <td className={b.free ? 'muted' : undefined}>{b.free ? 'free' : 'allocated'}</td>
             </tr>
           ))}
         </tbody>

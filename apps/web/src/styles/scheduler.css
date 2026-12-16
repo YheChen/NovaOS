@@ -1,0 +1,184 @@
+/* scheduler view styles. Owned by this file; shared tokens live in ../styles.css. */
+
+/*
+ * The lab is a header, a control bar, and a scrolling stack of sections. The
+ * first two stay put so the controls never scroll away from the chart they
+ * change.
+ */
+.sched-lab {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  background: var(--bg);
+}
+
+.sched-lab > .lab-header,
+.sched-controls {
+  flex: 0 0 auto;
+}
+
+.sched-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding-bottom: 20px;
+}
+
+/* Every band lines up on the header's 16px gutter. */
+.sched-lab .panel-title,
+.sched-lab .panel-body {
+  padding-left: 16px;
+  padding-right: 16px;
+}
+
+/* ---- Control bar ---- */
+.sched-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.sched-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.sched-control-label {
+  color: var(--text-dim);
+}
+
+.sched-controls .scrubber {
+  width: 132px;
+  margin: 0;
+}
+
+/* The chosen quantum is a measurement, so the number - and only the number - is mono. */
+.sched-readout {
+  color: var(--text-dim);
+}
+
+.sched-readout-value {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+/* ---- Tables: names in the text face, measurements in mono ---- */
+.sched-table {
+  font-family: inherit;
+}
+
+.sched-table th.num,
+.sched-table td.num {
+  font-family: var(--mono);
+}
+
+/* Column heads carry their unit on a second line, so the labels stay short. */
+.sched-table th {
+  color: var(--text-dim);
+  vertical-align: bottom;
+}
+
+.sched-unit {
+  display: block;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--text-faint);
+}
+
+/* Values recede a step so the row label and the winner carry the eye. */
+.sched-table tbody td {
+  color: var(--text-dim);
+}
+
+.sched-table tbody td:first-child {
+  color: var(--text);
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+/*
+ * Best in column: emphasis, not a second data series. Full-strength text and a
+ * breath of accent, rather than a colour that competes with the numbers next
+ * to it.
+ */
+.sched-table td.best {
+  color: var(--text);
+  font-weight: 600;
+  background: var(--accent-dim);
+}
+
+/* The input table is as wide as its four columns need, not as wide as the view. */
+.sched-jobs {
+  width: auto;
+  min-width: 340px;
+}
+
+/* ---- Gantt: a labelled chart, not a stack of strips ---- */
+.sched-lab .gantt-strip {
+  gap: 12px;
+  margin: 0 0 3px;
+}
+
+/* Wide enough for "Shortest Remaining Time First" without an ellipsis. */
+.sched-lab .gantt-name {
+  width: 204px;
+  text-align: left;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.sched-lab .gantt-strip:hover .gantt-name {
+  color: var(--text);
+}
+
+/* The axis row borrows the strip grid, so its ticks sit under the tracks. */
+.sched-lab .sched-axis {
+  margin-top: 6px;
+}
+
+.sched-axis-track {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  justify-content: space-between;
+  /* Matches the track's border box, so tick 0 lands on the start of the bars. */
+  border: 1px solid transparent;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+  color: var(--text-faint);
+}
+
+/* A legend with a rule above it reads as part of the chart, not as leftovers. */
+.sched-lab .gantt-legend {
+  align-items: center;
+  gap: 8px 18px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.sched-lab .gantt-legend > span {
+  display: inline-flex;
+  align-items: center;
+}
+
+.sched-legend-title {
+  color: var(--text-faint);
+}
+
+.sched-lab .legend-dot {
+  width: 9px;
+  height: 9px;
+  margin-right: 7px;
+}

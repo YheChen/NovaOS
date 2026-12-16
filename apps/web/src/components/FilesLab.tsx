@@ -93,26 +93,29 @@ export function FilesLab() {
   };
 
   return (
-    <div className="conc-lab" data-testid="files-lab">
-      <div className="panel-title">Files · a virtual filesystem that survives reloads</div>
-      <div className="panel-body">
-        <p className="muted" style={{ marginTop: 0 }}>
-          An in-memory VFS persisted to IndexedDB via a snapshot envelope. Create files and folders,
-          then reload the page — the tree is restored from durable storage.
+    <div className="conc-lab files-lab" data-testid="files-lab">
+      <header className="lab-header">
+        <h2>Files</h2>
+        <p>
+          An in-memory virtual filesystem, persisted to IndexedDB as a snapshot envelope. Create
+          files and folders, then reload the page: the tree comes back from durable storage.
         </p>
-
+      </header>
+      <div className="panel-body">
         {!ready ? (
-          <p className="muted">Loading persisted filesystem…</p>
+          <div className="empty-state">
+            <div className="glyph">/</div>
+            <div className="title">Restoring the filesystem</div>
+            <div className="hint">Reading the last snapshot back out of IndexedDB.</div>
+          </div>
         ) : (
           <>
             <div className="conc-controls">
               <label>
-                name
+                Name
                 <input
                   type="text"
                   value={name}
-                  className="seed-input"
-                  style={{ width: 160 }}
                   data-testid="files-name"
                   aria-label="File or folder name"
                   onChange={(e) => setName(e.target.value)}
@@ -126,8 +129,7 @@ export function FilesLab() {
               </button>
             </div>
             <textarea
-              className="seed-input"
-              style={{ width: '100%', minHeight: 60, fontFamily: 'var(--mono)' }}
+              className="file-content"
               value={content}
               data-testid="files-content"
               aria-label="File content"
@@ -135,46 +137,73 @@ export function FilesLab() {
             />
 
             {status && (
-              <div className="terminal" style={{ minHeight: 'auto' }} data-testid="files-status">
-                {status}
-              </div>
+              <figure className="lab-figure">
+                <figcaption className="panel-title">
+                  Last operation<span className="detail">autosaved to IndexedDB</span>
+                </figcaption>
+                <div className="terminal" data-testid="files-status">
+                  {status}
+                </div>
+              </figure>
             )}
 
-            <h4 className="muted">Contents of /</h4>
+            <h3 className="lab-section">
+              Contents of <code>/</code>
+              <span className="detail">
+                {entries.length} {entries.length === 1 ? 'entry' : 'entries'}
+              </span>
+            </h3>
             <table data-testid="files-listing">
               <thead>
                 <tr>
-                  <th>name</th>
-                  <th>kind</th>
-                  <th>size</th>
-                  <th></th>
+                  <th>Name</th>
+                  <th>Kind</th>
+                  <th className="num">Size</th>
+                  <th className="actions" aria-label="Row actions" />
                 </tr>
               </thead>
               <tbody>
                 {entries.map((e) => (
                   <tr key={e.name}>
-                    <td>
-                      {e.kind === 'directory' ? '📁 ' : '📄 '}
+                    <td className="entry-name">
                       {e.name}
+                      {e.kind === 'directory' ? '/' : ''}
                     </td>
                     <td className="muted">{e.kind}</td>
-                    <td className="muted">{e.sizeBytes}</td>
-                    <td>
-                      {e.kind === 'file' && (
-                        <button onClick={() => view(e.name)} aria-label={`View ${e.name}`}>
-                          view
+                    <td className="num muted">{e.sizeBytes}</td>
+                    <td className="actions">
+                      <div className="row-actions">
+                        {e.kind === 'file' && (
+                          <button
+                            className="ghost"
+                            onClick={() => view(e.name)}
+                            aria-label={`View ${e.name}`}
+                          >
+                            View
+                          </button>
+                        )}
+                        <button
+                          className="ghost"
+                          onClick={() => remove(e.name)}
+                          aria-label={`Delete ${e.name}`}
+                        >
+                          Delete
                         </button>
-                      )}{' '}
-                      <button onClick={() => remove(e.name)} aria-label={`Delete ${e.name}`}>
-                        delete
-                      </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
                 {entries.length === 0 && (
                   <tr>
-                    <td colSpan={4} className="muted">
-                      empty
+                    <td colSpan={4}>
+                      <div className="empty-state">
+                        <div className="glyph">/</div>
+                        <div className="title">The root directory is empty</div>
+                        <div className="hint">
+                          Name a file above and create it; it is written to the VFS and saved
+                          straight away.
+                        </div>
+                      </div>
                     </td>
                   </tr>
                 )}
@@ -182,10 +211,12 @@ export function FilesLab() {
             </table>
 
             {viewing && (
-              <>
-                <h4 className="muted">{viewing.name}</h4>
+              <figure className="lab-figure">
+                <figcaption className="panel-title">
+                  File contents<span className="detail">/{viewing.name}</span>
+                </figcaption>
                 <div className="terminal">{viewing.text}</div>
-              </>
+              </figure>
             )}
           </>
         )}

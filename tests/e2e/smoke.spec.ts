@@ -43,8 +43,8 @@ test('scheduler lab compares algorithms with a Gantt chart', async ({ page }) =>
   await expect(page.getByTestId('metrics-row-mlfq')).toBeVisible();
   // The Gantt renders a strip per algorithm with at least one segment.
   await expect(page.getByTestId('gantt-fifo').locator('rect').first()).toBeVisible();
-  // Toggling back restores the workspace editor.
-  await page.getByTestId('toggle-scheduler').click();
+  // The Workspace tab restores the editor.
+  await page.getByTestId('toggle-workspace').click();
   await expect(page.getByTestId('editor')).toBeVisible();
 });
 
@@ -59,12 +59,12 @@ test('paging lab translates a virtual address through the MMU', async ({ page })
   await expect(page.getByTestId('mmu-status')).toContainText('PA');
 });
 
-test('@a11y paging view toggle is keyboard-reachable', async ({ page }) => {
+test('@a11y virtual-memory tab is keyboard-reachable', async ({ page }) => {
   await page.goto('/');
-  const toggle = page.getByTestId('toggle-paging');
-  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
-  await toggle.click();
-  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  const tab = page.getByTestId('toggle-paging');
+  await expect(tab).toHaveAttribute('aria-selected', 'false');
+  await tab.click();
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
 });
 
 test('@smoke filesystem persists across reloads (IndexedDB)', async ({ page }) => {
@@ -98,19 +98,23 @@ test('@smoke virtual-memory tutorial verifies an address translation', async ({ 
   await expect(page.getByTestId('checkpoint-vm-translate-cp')).toContainText('pass');
 });
 
-test('@a11y tutorials toggle is keyboard-reachable', async ({ page }) => {
+test('@a11y tutorials tab is keyboard-reachable', async ({ page }) => {
   await page.goto('/');
-  const toggle = page.getByTestId('toggle-tutorials');
-  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
-  await toggle.click();
-  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  const tab = page.getByTestId('toggle-tutorials');
+  await expect(tab).toHaveAttribute('aria-selected', 'false');
+  await tab.click();
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
 });
 
 test('starts a paused debug session at entry', async ({ page }) => {
   await page.goto('/');
   await page.getByTestId('debug').click();
-  await expect(page.locator('.statebadge')).toHaveText('loaded');
+  // Scoped to the debugger's own title badge: a bare `.statebadge` locator
+  // matches every badge on the page, so it passes only while exactly one
+  // exists and breaks the moment any panel below grows one.
+  const state = page.locator('.panel-title .statebadge');
+  await expect(state).toHaveText('loaded');
   // Step into descends through the `_start` bootstrap into `main` and pauses.
   await page.getByRole('button', { name: 'Step into' }).click();
-  await expect(page.locator('.statebadge')).toHaveText('paused');
+  await expect(state).toHaveText('paused');
 });
