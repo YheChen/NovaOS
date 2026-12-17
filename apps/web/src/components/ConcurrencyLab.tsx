@@ -1,47 +1,54 @@
 import { useMemo, useState } from 'react';
-import {
-  runRace,
-  firstRacingSeed,
-  runSemaphoreDemo,
-  type RaceResult,
-  type MicroAction,
-} from '@novaos/concurrency';
+import { runRace, firstRacingSeed, runSemaphoreDemo, type RaceResult } from '@novaos/concurrency';
 
-const THREAD_COLORS = ['#58a6ff', '#3fb950', '#d29922', '#f85149', '#bc8cff', '#39c5cf'];
+/** A categorical scale drawn from the palette, ordered most-distinct first. */
+const THREAD_COLORS: readonly string[] = [
+  'var(--accent)',
+  'var(--green)',
+  'var(--violet)',
+  'var(--yellow)',
+  'var(--red)',
+  'var(--text-dim)',
+];
 const threadColor = (t: number): string => THREAD_COLORS[t % THREAD_COLORS.length] as string;
 
+/**
+ * One half of the before/after pair. Both cards carry the same three rows in
+ * the same order, so the only things that move between them are the numbers.
+ */
 function ResultCard({ result, tone }: { result: RaceResult; tone: 'bad' | 'good' }) {
   const correct = !result.raced;
   return (
-    <div className="race-card" data-testid={tone === 'bad' ? 'race-unlocked' : 'race-locked'}>
-      <div className="race-card-head">
-        <span>{tone === 'bad' ? 'No lock · data race' : 'Mutex · critical section'}</span>
-        <span className={correct ? 'statebadge loaded' : 'statebadge running'}>
+    <section
+      className={`race-card ${correct ? 'is-correct' : 'is-faulted'}`}
+      data-testid={tone === 'bad' ? 'race-unlocked' : 'race-locked'}
+    >
+      <header className="race-card-head">
+        <h4>
+          {tone === 'bad' ? 'No lock' : 'Mutex'}
+          <span className="detail">{tone === 'bad' ? 'data race' : 'critical section'}</span>
+        </h4>
+        <span className={correct ? 'statebadge loaded' : 'statebadge fault'}>
           {correct ? 'correct' : 'RACE'}
         </span>
-      </div>
-      <div className="race-stats">
-        <div className="stat">
-          <div className="stat-value">{result.expected}</div>
-          <div className="muted">expected</div>
+      </header>
+      <dl className="race-stats">
+        <div className="stat lead">
+          <dt className="stat-label">Final counter</dt>
+          <dd className={`stat-value ${correct ? 'is-good' : 'is-bad'}`}>{result.finalCounter}</dd>
         </div>
         <div className="stat">
-          <div className="stat-value" style={{ color: correct ? 'var(--green)' : 'var(--red)' }}>
-            {result.finalCounter}
-          </div>
-          <div className="muted">final counter</div>
+          <dt className="stat-label">Expected</dt>
+          <dd className="stat-value">{result.expected}</dd>
         </div>
         <div className="stat">
-          <div
-            className="stat-value"
-            style={{ color: result.lostUpdates ? 'var(--red)' : 'var(--muted)' }}
-          >
+          <dt className="stat-label">Lost updates</dt>
+          <dd className={`stat-value ${result.lostUpdates > 0 ? 'is-bad' : ''}`}>
             {result.lostUpdates}
-          </div>
-          <div className="muted">lost updates</div>
+          </dd>
         </div>
-      </div>
-    </div>
+      </dl>
+    </section>
   );
 }
 
@@ -55,38 +62,36 @@ function Trace({ result }: { result: RaceResult }) {
     const prev = index > 0 ? result.steps[index - 1] : undefined;
     return prev !== undefined && step.counter <= prev.counter;
   };
-  const glyph: Record<MicroAction, string> = {
-    lock: '🔒',
-    read: 'read',
-    add: 'add',
-    write: 'write',
-    unlock: '🔓',
-  };
   return (
     <div className="race-trace">
       <table>
         <thead>
           <tr>
-            <th>#</th>
-            <th>thread</th>
-            <th>action</th>
-            <th>counter</th>
-            <th>reg</th>
+            <th className="num">Step</th>
+            <th>Thread</th>
+            <th>Action</th>
+            <th className="num">Counter</th>
+            <th className="num">Register</th>
+            <th>Note</th>
           </tr>
         </thead>
         <tbody>
-          {result.steps.map((s, i) => (
-            <tr key={s.index} className={staleWrite(i) ? 'stale-write' : undefined}>
-              <td className="muted">{s.index}</td>
-              <td>
-                <span className="thread-dot" style={{ background: threadColor(s.thread) }} />T
-                {s.thread}
-              </td>
-              <td>{glyph[s.action]}</td>
-              <td>{s.counter}</td>
-              <td className="muted">{s.register}</td>
-            </tr>
-          ))}
+          {result.steps.map((s, i) => {
+            const stale = staleWrite(i);
+            return (
+              <tr key={s.index} className={stale ? 'stale-write' : undefined}>
+                <td className="num muted">{s.index}</td>
+                <td>
+                  <span className="thread-dot" style={{ background: threadColor(s.thread) }} />T
+                  {s.thread}
+                </td>
+                <td>{s.action}</td>
+                <td className="num">{s.counter}</td>
+                <td className="num muted">{s.register}</td>
+                <td className="trace-note">{stale ? 'lost update' : ''}</td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>
@@ -110,17 +115,18 @@ export function ConcurrencyLab() {
 
   return (
     <div className="conc-lab" data-testid="concurrency-lab">
-      <div className="panel-title">Concurrency lab · shared-counter race</div>
-      <div className="panel-body">
-        <p className="muted" style={{ marginTop: 0 }}>
-          {threads} threads each increment a shared counter {increments}× ({' '}
-          <code>read → add → write</code>). The interleaving is chosen by a seeded PRNG (seed {seed}
-          ), so every race here is exactly reproducible.
+      <header className="lab-header">
+        <h2>Shared-counter race</h2>
+        <p>
+          {threads} threads each increment one shared counter {increments} times as{' '}
+          <code>read → add → write</code>. The interleaving comes from a seeded PRNG (seed{' '}
+          <code>{seed}</code>), so every race below replays exactly.
         </p>
-
+      </header>
+      <div className="panel-body">
         <div className="conc-controls">
           <label>
-            threads
+            Threads
             <input
               type="range"
               min={2}
@@ -133,7 +139,7 @@ export function ConcurrencyLab() {
             <span className="mono">{threads}</span>
           </label>
           <label>
-            increments / thread
+            Increments per thread
             <input
               type="range"
               min={2}
@@ -152,18 +158,24 @@ export function ConcurrencyLab() {
           <ResultCard result={locked} tone="good" />
         </div>
 
-        <h4 className="muted">
-          Interleaving trace (unsynchronized) — {unlocked.steps.length} steps, highlighted rows are
-          stale writes that dropped an increment
-        </h4>
+        <h3 className="lab-section">
+          Interleaving trace
+          <span className="detail">no lock · {unlocked.steps.length} steps</span>
+        </h3>
+        <p className="lab-note">
+          A stale write stores a register that another thread has already overwritten. Those rows
+          are marked, and each one is an increment the counter never saw.
+        </p>
         <Trace result={unlocked} />
 
-        <h4 className="muted">Counting semaphore · bounded resource</h4>
-        <p className="muted">
-          {sem.config.workers} workers, {sem.permits} permits → peak concurrent holders{' '}
-          <strong style={{ color: 'var(--accent)' }}>{sem.maxConcurrent}</strong> (never exceeds{' '}
-          {sem.permits}
-          {sem.contended ? ', and workers had to wait' : ''}).
+        <h3 className="lab-section">
+          Counting semaphore
+          <span className="detail">bounded resource</span>
+        </h3>
+        <p className="lab-note">
+          {sem.config.workers} workers share {sem.permits} permits. Peak concurrent holders reached{' '}
+          <code>{sem.maxConcurrent}</code>, never above the permit count
+          {sem.contended ? ', and at least one worker had to wait for a permit' : ''}.
         </p>
       </div>
     </div>

@@ -39,16 +39,27 @@ export function StackView({
     <>
       <h4 className="muted">Stack (memory)</h4>
       {rows.length === 0 ? (
-        <p className="empty">(empty)</p>
+        <div className="empty-state tight">
+          <span className="glyph">∅</span>
+          <span className="title">Nothing on the stack</span>
+          <span className="hint">Step into a call to watch its frame appear.</span>
+        </div>
       ) : (
         <table>
+          <thead>
+            <tr>
+              <th className="num">Address</th>
+              <th className="num">Word</th>
+              <th>Note</th>
+            </tr>
+          </thead>
           <tbody>
             {rows.map((r) => {
               const hl = r.addr === sp || r.addr === bp;
               return (
                 <tr key={r.addr} className={hl ? 'hl' : undefined}>
-                  <td className="muted">0x{r.addr.toString(16).padStart(4, '0')}</td>
-                  <td>
+                  <td className="num muted">0x{r.addr.toString(16).padStart(4, '0')}</td>
+                  <td className="num">
                     {r.value === null
                       ? 'n/a'
                       : `0x${(r.value >>> 0).toString(16).padStart(8, '0')}`}

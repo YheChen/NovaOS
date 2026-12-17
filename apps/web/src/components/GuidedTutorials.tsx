@@ -24,7 +24,19 @@ export function GuidedTutorials({ onLoadStep }: GuidedTutorialsProps) {
   const tutorial = useMemo(() => tutorialById(tutorialId), [tutorialId]);
   const step: TutorialStep | undefined = tutorial?.steps[stepIndex];
 
-  if (!tutorial || !step) return <div className="empty">No tutorials available.</div>;
+  if (!tutorial || !step) {
+    return (
+      <div className="conc-lab" data-testid="tutorials-view">
+        <div className="empty-state">
+          <div className="glyph">·</div>
+          <div className="title">No tutorials available</div>
+          <div className="hint">
+            The catalogue shipped empty, so there is nothing to walk through.
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const selectTutorial = (id: string) => {
     setTutorialId(id);
@@ -55,10 +67,17 @@ export function GuidedTutorials({ onLoadStep }: GuidedTutorialsProps) {
   };
 
   const doneCount = tutorial.steps.filter((s) => doneSteps.has(s.id)).length;
+  const donePercent = Math.round((doneCount / tutorial.steps.length) * 100);
 
   return (
     <div className="conc-lab" data-testid="tutorials-view">
-      <div className="panel-title">Guided tutorials · a walkthrough of the whole lab</div>
+      <header className="lab-header">
+        <h2>Guided tutorials</h2>
+        <p>
+          A walkthrough of the whole lab. Each step carries a starter program and checkpoints the
+          runner verifies for you, so you can tell a working answer from a plausible one.
+        </p>
+      </header>
       <div className="panel-body tutorial-grid">
         <aside className="tutorial-sidebar">
           <select
@@ -74,10 +93,19 @@ export function GuidedTutorials({ onLoadStep }: GuidedTutorialsProps) {
               </option>
             ))}
           </select>
-          <p className="muted">{tutorial.summary}</p>
-          <p className="muted" data-testid="tutorial-progress">
-            {doneCount} / {tutorial.steps.length} steps · ~{tutorial.estimatedMinutes} min
-          </p>
+          <p className="tutorial-summary">{tutorial.summary}</p>
+
+          <div className="tutorial-progress">
+            <div className="progress-track">
+              <div className="progress-fill" style={{ width: `${donePercent}%` }} />
+            </div>
+            <span data-testid="tutorial-progress">
+              {doneCount} / {tutorial.steps.length} steps
+            </span>{' '}
+            · about {tutorial.estimatedMinutes} min
+          </div>
+
+          <h3 className="lab-section">Steps</h3>
           <ol className="tutorial-steps">
             {tutorial.steps.map((s, i) => {
               const state = doneSteps.has(s.id) ? 'done' : i === stepIndex ? 'active' : 'todo';
@@ -91,7 +119,7 @@ export function GuidedTutorials({ onLoadStep }: GuidedTutorialsProps) {
                     <span className={`statebadge ${state === 'done' ? 'loaded' : ''}`}>
                       {state === 'done' ? '✓' : i + 1}
                     </span>
-                    {s.title}
+                    <span className="tutorial-step-title">{s.title}</span>
                   </button>
                 </li>
               );
@@ -100,8 +128,11 @@ export function GuidedTutorials({ onLoadStep }: GuidedTutorialsProps) {
         </aside>
 
         <section className="tutorial-viewer">
+          <p className="tutorial-eyebrow">
+            Step {stepIndex + 1} of {tutorial.steps.length}
+          </p>
           <h3>{step.title}</h3>
-          <p>{step.explanation}</p>
+          <p className="tutorial-explanation">{step.explanation}</p>
 
           <div className="tutorial-actions">
             {step.starterProgram && (
@@ -116,32 +147,50 @@ export function GuidedTutorials({ onLoadStep }: GuidedTutorialsProps) {
                 Load into editor
               </button>
             )}
-            <button
-              data-testid="tutorial-prev"
-              disabled={stepIndex === 0}
-              onClick={() => goTo(stepIndex - 1)}
-            >
-              ← Prev
-            </button>
-            <button
-              data-testid="tutorial-next"
-              disabled={stepIndex >= tutorial.steps.length - 1}
-              onClick={() => goTo(stepIndex + 1)}
-            >
-              Next →
-            </button>
             <button data-testid="tutorial-check" onClick={check}>
-              Check
+              Check answers
             </button>
+            <div className="tutorial-step-nav">
+              <button
+                className="ghost"
+                data-testid="tutorial-prev"
+                disabled={stepIndex === 0}
+                onClick={() => goTo(stepIndex - 1)}
+              >
+                ← Previous
+              </button>
+              <button
+                className="ghost"
+                data-testid="tutorial-next"
+                disabled={stepIndex >= tutorial.steps.length - 1}
+                onClick={() => goTo(stepIndex + 1)}
+              >
+                Next →
+              </button>
+            </div>
           </div>
 
           {step.starterProgram && (
-            <pre className="tutorial-source">{step.starterProgram.source}</pre>
+            <figure className="lab-figure">
+              <figcaption className="panel-title">
+                Starter program<span className="detail">{step.starterProgram.fileName}</span>
+              </figcaption>
+              <pre className="tutorial-source">{step.starterProgram.source}</pre>
+            </figure>
           )}
 
-          <h4 className="muted">Checkpoints</h4>
+          <h3 className="lab-section">
+            Checkpoints
+            <span className="detail">
+              {step.checkpoints.length === 0
+                ? 'none on this step'
+                : `${step.checkpoints.length} verified by the runner`}
+            </span>
+          </h3>
           {step.checkpoints.length === 0 ? (
-            <p className="muted">Informational step — no checkpoint to verify.</p>
+            <p className="lab-note">
+              An informational step: read it, then move on. Nothing here needs verifying.
+            </p>
           ) : (
             <ul className="tutorial-checkpoints">
               {step.checkpoints.map((cp) => {
@@ -149,13 +198,15 @@ export function GuidedTutorials({ onLoadStep }: GuidedTutorialsProps) {
                 const cls = r
                   ? r.passed
                     ? 'statebadge loaded'
-                    : 'statebadge running'
+                    : 'statebadge fault'
                   : 'statebadge';
                 return (
                   <li key={cp.id} data-testid={`checkpoint-${cp.id}`}>
-                    <span className={cls}>{r ? (r.passed ? 'pass' : 'fail') : '—'}</span>{' '}
-                    {cp.description}
-                    {r && <span className="muted"> · {r.detail}</span>}
+                    <span className={cls}>{r ? (r.passed ? 'pass' : 'fail') : '—'}</span>
+                    <span className="checkpoint-body">
+                      {cp.description}
+                      {r && <span className="checkpoint-detail">{r.detail}</span>}
+                    </span>
                   </li>
                 );
               })}
@@ -163,18 +214,19 @@ export function GuidedTutorials({ onLoadStep }: GuidedTutorialsProps) {
           )}
 
           {step.hints && step.hints.length > 0 && (
-            <p>
-              <button onClick={() => setShowHints((h) => !h)}>
-                {showHints ? 'Hide hints' : 'Show hints'}
+            <div className="tutorial-hint-toggle">
+              <button className="ghost" onClick={() => setShowHints((h) => !h)}>
+                {showHints ? 'Hide hints' : `Show hints (${step.hints.length})`}
               </button>
-            </p>
+            </div>
           )}
-          {showHints &&
-            step.hints?.map((h, i) => (
-              <p key={i} className="muted">
-                💡 {h}
-              </p>
-            ))}
+          {showHints && step.hints && (
+            <ul className="tutorial-hints">
+              {step.hints.map((h, i) => (
+                <li key={i}>{h}</li>
+              ))}
+            </ul>
+          )}
         </section>
       </div>
     </div>

@@ -1,0 +1,225 @@
+/* memory view styles. Owned by this file; shared tokens live in ../styles.css. */
+
+/* ==========================================================================
+   Virtual-memory lab
+   ========================================================================== */
+
+/*
+ * One control bar instead of a loose row of mismatched inputs. Every field is
+ * a caption stacked over its control, every control is the same height, and a
+ * hairline separates how the MMU is configured from what you ask it to do.
+ */
+.mmu-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 16px;
+  padding: 10px 12px;
+  margin-bottom: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+
+.mmu-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+/* The caption above a control: sentence case, quiet, never shouted. */
+.mmu-field > .caption {
+  color: var(--text-faint);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+/* Whatever padding a control was born with, in this bar they share a baseline. */
+.mmu-controls button,
+.mmu-controls select.gallery,
+.mmu-controls input[type='text'],
+.mmu-controls input[type='number'] {
+  height: 30px;
+}
+
+/* Sized to the shared 30px control height of this bar. */
+.mmu-controls .seed-input {
+  border-radius: var(--r-md);
+  padding: 0 10px;
+}
+
+.mmu-controls .mmu-address {
+  width: 104px;
+}
+
+.mmu-rule {
+  align-self: stretch;
+  width: 1px;
+  margin: 0 2px;
+  background: var(--border);
+}
+
+/* The TLB switch is a switch, not a field: box and text share one line. */
+.mmu-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.mmu-check input {
+  accent-color: var(--accent);
+  margin: 0;
+  cursor: pointer;
+}
+
+.mmu-check .detail {
+  color: var(--text-faint);
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+/*
+ * The replacement policy is a two-state switch. The filled accent belongs to
+ * Translate - the thing you came here to press - so the switch reads as a tint.
+ */
+.mmu-toggle[aria-pressed='true'] {
+  background: var(--accent-dim);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.mmu-toggle[aria-pressed='true']:hover {
+  background: var(--accent-dim);
+  border-color: var(--accent);
+}
+
+/* The one line that answers the question you just asked. */
+.mmu-status {
+  margin-bottom: 16px;
+  padding: 9px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left-width: 2px;
+  border-radius: var(--r-md);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.mmu-status.ok {
+  border-left-color: var(--green);
+  color: var(--green);
+}
+
+.mmu-status.err {
+  border-left-color: var(--red);
+  color: var(--red);
+}
+
+/* ---- The four readouts ---- */
+
+/* Cards size to their contents rather than stretching to the tallest sibling. */
+.mmu-grid {
+  align-items: start;
+}
+
+/*
+ * Each readout is a small panel, not a box with a line of text on top: a titled
+ * band, then data running flush to the card's edge.
+ */
+.mmu-card {
+  padding: 0;
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.mmu-card .race-card-head {
+  margin: 0;
+  padding: 8px 14px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  gap: 12px;
+}
+
+.mmu-card .race-card-head .detail {
+  color: var(--text-faint);
+  font-family: var(--mono);
+  font-weight: 400;
+}
+
+/* The card's inset lives in the end cells, so hover and rules span the card. */
+.mmu-card table th:first-child,
+.mmu-card table td:first-child {
+  padding-left: 14px;
+}
+
+.mmu-card table th:last-child,
+.mmu-card table td:last-child {
+  padding-right: 14px;
+}
+
+/* Content that is not a table still wants the card's padding. */
+.mmu-card-pad {
+  padding: 10px 14px;
+}
+
+.mmu-card-pad > .heap-bar,
+.mmu-card-pad > .mmu-steps {
+  margin: 0;
+}
+
+/*
+ * A column of booleans reads as a column of marks. The header says which flag
+ * it is, so each cell only has to say yes or no.
+ */
+.flag-col {
+  width: 1%;
+  text-align: center;
+}
+
+.flag {
+  font-family: var(--mono);
+  color: var(--text-faint);
+}
+
+.flag.on {
+  color: var(--green);
+}
+
+.flag.on.dirty {
+  color: var(--yellow);
+}
+
+.flag.on.referenced {
+  color: var(--accent);
+}
+
+/* ==========================================================================
+   Workspace memory readouts - stack, heap, process table
+   ========================================================================== */
+
+/*
+ * The in-panel empty state: the same shape as the full-view one with less air,
+ * because it shares a column with live data instead of owning the view.
+ */
+.empty-state.tight {
+  padding: 22px 16px;
+}
+
+/* A machine value outside a table still wants the machine's typeface. */
+.mem-mono {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The scheduler's ready queue trails its table rather than floating free. */
+.proc-queue {
+  margin: 8px 0 0;
+  font-size: 12px;
+}

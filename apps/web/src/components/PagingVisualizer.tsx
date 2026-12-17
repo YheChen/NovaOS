@@ -41,6 +41,11 @@ function toMmuConfig(c: Config): MmuConfig {
 const rwx = (p: { read: boolean; write: boolean; execute: boolean }): string =>
   `${p.read ? 'R' : '-'}${p.write ? 'W' : '-'}${p.execute ? 'X' : '-'}`;
 
+/** A page-table flag, drawn as a mark so a column of them reads as a column. */
+function Flag({ on, tone }: { on: boolean; tone?: 'dirty' | 'referenced' }) {
+  return <span className={on ? `flag on${tone ? ` ${tone}` : ''}` : 'flag'}>{on ? '●' : '·'}</span>;
+}
+
 export function PagingVisualizer() {
   const [config, setConfig] = useState<Config>({
     pageSize: 16,
@@ -100,24 +105,27 @@ export function PagingVisualizer() {
     setConfig((c) => ({ ...c, [key]: value }));
 
   const pageTable = snapshot?.pageTables[0];
+  const entries = pageTable?.entries ?? [];
   const frames = snapshot?.frames.frames ?? [];
   const tlb = snapshot?.tlb;
   const trace = snapshot?.lastTranslation;
 
   return (
     <div className="conc-lab" data-testid="paging-lab">
-      <div className="panel-title">Virtual memory lab · translate an address, watch it page</div>
-      <div className="panel-body">
-        <p className="muted" style={{ marginTop: 0 }}>
-          A standalone MMU with its own {frames.length} physical frames. Translate a virtual address
-          to walk VA → VPN + offset → page table → (fault?) → frame → physical address. Demand
+      <div className="lab-header">
+        <h2>Virtual memory</h2>
+        <p>
+          A standalone MMU with its own {frames.length} physical frames. Translating an address
+          walks VA → VPN + offset → page table → (fault?) → frame → physical address, under demand
           paging with {config.replacementId === 'clock' ? 'Clock (second-chance)' : 'FIFO'}{' '}
-          replacement; fully deterministic (seed {config.seed}).
+          replacement and a fully deterministic seed.
         </p>
+      </div>
 
-        <div className="conc-controls">
-          <label>
-            page size
+      <div className="panel-body">
+        <div className="mmu-controls">
+          <label className="mmu-field">
+            <span className="caption">Page size</span>
             <select
               className="gallery"
               value={config.pageSize}
@@ -132,10 +140,11 @@ export function PagingVisualizer() {
               ))}
             </select>
           </label>
-          <label>
-            replacement
+
+          <div className="mmu-field">
+            <span className="caption">Replacement</span>
             <button
-              className={config.replacementId === 'fifo' ? 'primary' : undefined}
+              className="mmu-toggle"
               data-testid="mmu-policy"
               aria-pressed={config.replacementId === 'fifo'}
               onClick={() =>
@@ -144,8 +153,9 @@ export function PagingVisualizer() {
             >
               {config.replacementId === 'fifo' ? 'FIFO' : 'Clock'}
             </button>
-          </label>
-          <label>
+          </div>
+
+          <label className="mmu-check">
             <input
               type="checkbox"
               checked={config.tlbEnabled}
@@ -153,12 +163,15 @@ export function PagingVisualizer() {
               onChange={(e) => set('tlbEnabled', e.target.checked)}
             />
             TLB{' '}
-            {config.tlbEnabled
-              ? `(${config.tlbEviction.toUpperCase()}, cap ${config.tlbCapacity})`
-              : 'off'}
+            <span className="detail">
+              {config.tlbEnabled
+                ? `(${config.tlbEviction.toUpperCase()}, cap ${config.tlbCapacity})`
+                : 'off'}
+            </span>
           </label>
-          <label>
-            seed
+
+          <label className="mmu-field">
+            <span className="caption">Seed</span>
             <input
               type="number"
               value={config.seed}
@@ -167,22 +180,23 @@ export function PagingVisualizer() {
               onChange={(e) => set('seed', Number(e.target.value) || 0)}
             />
           </label>
-        </div>
 
-        <div className="conc-controls">
-          <label>
-            virtual address
+          <div className="mmu-rule" aria-hidden="true" />
+
+          <label className="mmu-field">
+            <span className="caption">Virtual address</span>
             <input
               type="text"
               value={addr}
-              className="seed-input"
+              className="seed-input mmu-address"
               data-testid="mmu-address"
               aria-label="Virtual address to translate"
               onChange={(e) => setAddr(e.target.value)}
             />
           </label>
-          <label>
-            access
+
+          <label className="mmu-field">
+            <span className="caption">Access</span>
             <select
               className="gallery"
               value={kind}
@@ -194,92 +208,99 @@ export function PagingVisualizer() {
               <option value="execute">execute</option>
             </select>
           </label>
+
           <button className="primary" data-testid="mmu-translate" onClick={translate}>
             Translate
           </button>
         </div>
 
         {status && (
-          <div
-            className="terminal"
-            style={{ color: status.ok ? 'var(--green)' : 'var(--red)', minHeight: 'auto' }}
-            data-testid="mmu-status"
-          >
+          <div className={`mmu-status ${status.ok ? 'ok' : 'err'}`} data-testid="mmu-status">
             {status.text}
           </div>
         )}
 
-        <div className="race-grid">
-          <div className="race-card" data-testid="mmu-page-table">
+        <div className="race-grid mmu-grid">
+          <div className="race-card mmu-card" data-testid="mmu-page-table">
             <div className="race-card-head">
-              <span>Page table (PID 1)</span>
+              <span>Page table</span>
+              <span className="detail">PID 1</span>
+            </div>
+            {entries.length === 0 ? (
+              <div className="empty-state tight">
+                <span className="glyph">∅</span>
+                <span className="title">No pages mapped</span>
+                <span className="hint">Translate an address to fault the first page in.</span>
+              </div>
+            ) : (
+              <table>
+                <thead>
+                  <tr>
+                    <th className="num">VPN</th>
+                    <th className="flag-col">Present</th>
+                    <th className="num">Frame</th>
+                    <th>Perms</th>
+                    <th className="flag-col">Dirty</th>
+                    <th className="flag-col">Ref</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {entries.map((e) => (
+                    <tr
+                      key={Number(e.vpn)}
+                      className={trace && trace.vpn === Number(e.vpn) ? 'hl' : undefined}
+                    >
+                      <td className="num">{Number(e.vpn)}</td>
+                      <td className="flag-col">
+                        <Flag on={e.present} />
+                      </td>
+                      <td className="num">{e.frame === null ? '—' : Number(e.frame)}</td>
+                      <td>{rwx(e.permissions)}</td>
+                      <td className="flag-col">
+                        <Flag on={e.dirty} tone="dirty" />
+                      </td>
+                      <td className="flag-col">
+                        <Flag on={e.referenced} tone="referenced" />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+
+          <div className="race-card mmu-card" data-testid="mmu-frames">
+            <div className="race-card-head">
+              <span>Physical frames</span>
+            </div>
+            <div className="mmu-card-pad">
+              <div className="heap-bar">
+                {frames.map((f) => (
+                  <div
+                    key={Number(f.index)}
+                    className={`heap-block ${f.occupant ? 'used' : 'free'}`}
+                    style={{ flex: 1 }}
+                    title={
+                      f.occupant
+                        ? `frame ${Number(f.index)}: P${Number(f.occupant.pid)}:V${Number(f.occupant.vpn)}`
+                        : `frame ${Number(f.index)}: free`
+                    }
+                  />
+                ))}
+              </div>
             </div>
             <table>
               <thead>
                 <tr>
-                  <th>VPN</th>
-                  <th>present</th>
-                  <th>frame</th>
-                  <th>perms</th>
-                  <th>D</th>
-                  <th>Ref</th>
+                  <th className="num">Frame</th>
+                  <th>Holds</th>
                 </tr>
               </thead>
               <tbody>
-                {(pageTable?.entries ?? []).map((e) => (
-                  <tr
-                    key={Number(e.vpn)}
-                    className={trace && trace.vpn === Number(e.vpn) ? 'hl' : undefined}
-                  >
-                    <td>{Number(e.vpn)}</td>
-                    <td>
-                      {e.present ? (
-                        <span className="statebadge loaded">yes</span>
-                      ) : (
-                        <span className="muted">no</span>
-                      )}
-                    </td>
-                    <td>{e.frame === null ? '—' : Number(e.frame)}</td>
-                    <td className="mono">{rwx(e.permissions)}</td>
-                    <td>{e.dirty ? 'D' : '·'}</td>
-                    <td>{e.referenced ? '•' : '·'}</td>
-                  </tr>
-                ))}
-                {(pageTable?.entries.length ?? 0) === 0 && (
-                  <tr>
-                    <td colSpan={6} className="muted">
-                      no pages touched yet
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="race-card" data-testid="mmu-frames">
-            <div className="race-card-head">
-              <span>Physical frames</span>
-            </div>
-            <div className="heap-bar">
-              {frames.map((f) => (
-                <div
-                  key={Number(f.index)}
-                  className={`heap-block ${f.occupant ? 'used' : 'free'}`}
-                  style={{ flex: 1 }}
-                  title={
-                    f.occupant
-                      ? `frame ${Number(f.index)}: P${Number(f.occupant.pid)}:V${Number(f.occupant.vpn)}`
-                      : `frame ${Number(f.index)}: free`
-                  }
-                />
-              ))}
-            </div>
-            <table>
-              <tbody>
                 {frames.map((f) => (
                   <tr key={Number(f.index)}>
-                    <td>frame {Number(f.index)}</td>
-                    <td className="muted">
+                    <td className="num">{Number(f.index)}</td>
+                    <td className={f.occupant ? undefined : 'muted'}>
                       {f.occupant
                         ? `PID ${Number(f.occupant.pid)}, VPN ${Number(f.occupant.vpn)}`
                         : 'free'}
@@ -290,66 +311,71 @@ export function PagingVisualizer() {
             </table>
           </div>
 
-          <div
-            className="race-card"
-            data-testid="mmu-tlb"
-            style={{ opacity: tlb?.enabled ? 1 : 0.5 }}
-          >
+          <div className="race-card mmu-card" data-testid="mmu-tlb">
             <div className="race-card-head">
               <span>TLB</span>
               {tlb && (
-                <span className="muted mono">
+                <span className="detail">
                   {tlb.stats.hits}h / {tlb.stats.misses}m / {tlb.stats.evictions}e
                 </span>
               )}
             </div>
-            {tlb?.enabled ? (
+            {!tlb?.enabled ? (
+              <div className="empty-state tight">
+                <span className="glyph">×</span>
+                <span className="title">TLB off</span>
+                <span className="hint">Every access walks the page table.</span>
+              </div>
+            ) : tlb.entries.length === 0 ? (
+              <div className="empty-state tight">
+                <span className="glyph">∅</span>
+                <span className="title">Nothing cached</span>
+                <span className="hint">The first translation fills an entry.</span>
+              </div>
+            ) : (
               <table>
                 <thead>
                   <tr>
-                    <th>PID</th>
-                    <th>VPN</th>
-                    <th>frame</th>
-                    <th>ins@</th>
+                    <th className="num">PID</th>
+                    <th className="num">VPN</th>
+                    <th className="num">Frame</th>
+                    <th className="num">Inserted</th>
                   </tr>
                 </thead>
                 <tbody>
                   {tlb.entries.map((e, i) => (
                     <tr key={i}>
-                      <td>{e.pid}</td>
-                      <td>{Number(e.vpn)}</td>
-                      <td>{Number(e.frame)}</td>
-                      <td className="muted">{e.insertedAtTick}</td>
+                      <td className="num">{e.pid}</td>
+                      <td className="num">{Number(e.vpn)}</td>
+                      <td className="num">{Number(e.frame)}</td>
+                      <td className="num muted">{e.insertedAtTick}</td>
                     </tr>
                   ))}
-                  {tlb.entries.length === 0 && (
-                    <tr>
-                      <td colSpan={4} className="muted">
-                        empty
-                      </td>
-                    </tr>
-                  )}
                 </tbody>
               </table>
-            ) : (
-              <p className="muted">TLB disabled — every access walks the page table.</p>
             )}
           </div>
 
-          <div className="race-card" data-testid="mmu-walkthrough">
+          <div className="race-card mmu-card" data-testid="mmu-walkthrough">
             <div className="race-card-head">
               <span>Translation walkthrough</span>
             </div>
             {trace ? (
-              <ol className="mmu-steps">
-                {trace.steps.map((s, i) => (
-                  <li key={i}>
-                    <span className="statebadge">{s.stage}</span> {s.label}
-                  </li>
-                ))}
-              </ol>
+              <div className="mmu-card-pad">
+                <ol className="mmu-steps">
+                  {trace.steps.map((s, i) => (
+                    <li key={i}>
+                      <span className="statebadge">{s.stage}</span> {s.label}
+                    </li>
+                  ))}
+                </ol>
+              </div>
             ) : (
-              <p className="muted">Press Translate to walk an address.</p>
+              <div className="empty-state tight">
+                <span className="glyph">→</span>
+                <span className="title">No translation yet</span>
+                <span className="hint">Press Translate to walk an address.</span>
+              </div>
             )}
           </div>
         </div>

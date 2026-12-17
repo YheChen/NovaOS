@@ -1,0 +1,71 @@
+/* workspace view styles. Owned by this file; shared tokens live in ../styles.css. */
+
+/*
+ * A panel body with nothing in it yet. `.empty-state` centres itself with
+ * `margin: auto`, which needs a flex parent, and `.panel-body` is a scrolling
+ * block - so an empty body opts into flex and hands the whole column over.
+ */
+.panel-body.is-empty {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+}
+
+/*
+ * Section headings inside a workspace panel. The components mark these up as
+ * <h4>, and the browser default - bold, 16px, 1.33em of margin either side -
+ * turns a dense instrument into a loose document. Quieter than the panel
+ * title, with the space pushed above the heading, where it groups.
+ */
+.layout .panel-body h4 {
+  margin: 16px 0 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+/*
+ * An empty state that reports success rather than absence - a compile with
+ * nothing to complain about. Same green as the `loaded` state badge.
+ */
+.layout .empty-state .glyph.ok {
+  color: var(--green);
+  border-color: rgba(70, 192, 106, 0.4);
+}
+
+/* A machine value quoted inside a sentence: a step index, an event count. */
+.layout .val {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+/*
+ * The debugger's step verbs. They used to borrow `.toolbar`, which is nowrap
+ * and pushes itself to the right: correct in a window-wide header, wrong in a
+ * third of the window, where it squeezed seven buttons into one clipped row.
+ */
+.layout .debug-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+/* The debugger's listing is a window onto the program, not the whole file. */
+.layout .source-view {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  padding: 8px 10px;
+  max-height: 220px;
+  overflow: auto;
+}
+
+/* A watch expression is code, so the field you type it into is monospace. */
+.layout .watch-input {
+  width: 100%;
+  font-family: var(--mono);
+  font-size: 12px;
+  cursor: text;
+}
