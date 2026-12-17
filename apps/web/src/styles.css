@@ -299,6 +299,12 @@ select.gallery:hover {
   padding: 12px 14px;
 }
 
+/* The editor takes the room the output panel below it does not need. */
+.panel-editor {
+  flex: 1;
+  min-height: 0;
+}
+
 textarea.editor {
   flex: 1;
   width: 100%;
@@ -611,6 +617,73 @@ tr.hl td {
   color: var(--text-faint);
   font-size: 12px;
   max-width: 34ch;
+}
+
+/*
+ * Narrow windows - a split screen far more often than a phone. Three columns
+ * at 1fr each compress to a few characters wide long before they run out of
+ * room, so below this they stack and the view scrolls. The tagline gives up
+ * its space before the wordmark does, rather than squeezing "NovaOS" to "Nc".
+ */
+@media (max-width: 900px) {
+  /*
+   * A plain stack rather than a one-column grid: the columns are flex boxes
+   * sized to fill their track, so in a grid they would divide a fixed row
+   * between them instead of growing. Block flow lets each panel take the
+   * height it asks for and the view scroll.
+   */
+  .layout {
+    display: block;
+    overflow-y: auto;
+    background: var(--bg);
+  }
+
+  .column {
+    display: block;
+    overflow: visible;
+  }
+
+  .panel {
+    border-bottom: 1px solid var(--border);
+  }
+
+  /* The editor is the point of the page; give it a workable height outright. */
+  .panel-editor {
+    height: 340px;
+  }
+
+  /* Nothing in a stack should run on for screens at a time. */
+  .column .panel-body,
+  .column .terminal {
+    max-height: 420px;
+  }
+}
+
+@media (max-width: 620px) {
+  .topbar {
+    gap: 10px;
+    padding: 0 12px;
+  }
+
+  .topbar .tag {
+    display: none;
+  }
+
+  /* The wordmark holds its width; the actions scroll instead of crushing it. */
+  .brand {
+    flex: 0 0 auto;
+  }
+
+  .toolbar {
+    gap: 6px;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .toolbar::-webkit-scrollbar {
+    display: none;
+  }
 }
 
 /* The view-level header that each lab puts above its body. */

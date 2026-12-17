@@ -294,7 +294,7 @@ export function App() {
 
       <div className="layout" style={view !== 'workspace' ? { display: 'none' } : undefined}>
         <div className="column">
-          <div className="panel" style={{ flex: 1, minHeight: 0 }}>
+          <div className="panel panel-editor">
             <div className="panel-title">
               Editor
               <span className="detail">{FILE}</span>
