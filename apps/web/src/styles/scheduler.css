@@ -182,3 +182,30 @@
   height: 9px;
   margin-right: 7px;
 }
+
+/*
+ * Narrow: a 204px label gutter beside the track leaves the track itself too
+ * thin to read, so the algorithm name moves above its own strip.
+ */
+@media (max-width: 900px) {
+  .sched-lab .gantt-strip {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 3px;
+    margin-bottom: 12px;
+  }
+
+  .sched-lab .gantt-name {
+    width: auto;
+    text-align: left;
+    white-space: normal;
+  }
+
+  .sched-lab .sched-axis-track {
+    margin-left: 0;
+  }
+
+  .sched-lab .sched-jobs {
+    min-width: 0;
+  }
+}

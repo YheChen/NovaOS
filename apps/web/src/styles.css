@@ -364,13 +364,6 @@ pre {
   border-radius: 3px;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  * {
-    animation: none !important;
-    transition: none !important;
-  }
-}
-
 /* ---- Tables: rows separated by rhythm, not by a grid of lines ---- */
 table {
   width: 100%;
@@ -619,73 +612,6 @@ tr.hl td {
   max-width: 34ch;
 }
 
-/*
- * Narrow windows - a split screen far more often than a phone. Three columns
- * at 1fr each compress to a few characters wide long before they run out of
- * room, so below this they stack and the view scrolls. The tagline gives up
- * its space before the wordmark does, rather than squeezing "NovaOS" to "Nc".
- */
-@media (max-width: 900px) {
-  /*
-   * A plain stack rather than a one-column grid: the columns are flex boxes
-   * sized to fill their track, so in a grid they would divide a fixed row
-   * between them instead of growing. Block flow lets each panel take the
-   * height it asks for and the view scroll.
-   */
-  .layout {
-    display: block;
-    overflow-y: auto;
-    background: var(--bg);
-  }
-
-  .column {
-    display: block;
-    overflow: visible;
-  }
-
-  .panel {
-    border-bottom: 1px solid var(--border);
-  }
-
-  /* The editor is the point of the page; give it a workable height outright. */
-  .panel-editor {
-    height: 340px;
-  }
-
-  /* Nothing in a stack should run on for screens at a time. */
-  .column .panel-body,
-  .column .terminal {
-    max-height: 420px;
-  }
-}
-
-@media (max-width: 620px) {
-  .topbar {
-    gap: 10px;
-    padding: 0 12px;
-  }
-
-  .topbar .tag {
-    display: none;
-  }
-
-  /* The wordmark holds its width; the actions scroll instead of crushing it. */
-  .brand {
-    flex: 0 0 auto;
-  }
-
-  .toolbar {
-    gap: 6px;
-    min-width: 0;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-
-  .toolbar::-webkit-scrollbar {
-    display: none;
-  }
-}
-
 /* The view-level header that each lab puts above its body. */
 .lab-header {
   padding: 14px 16px 0;
@@ -923,4 +849,171 @@ td.best,
   margin: 4px 0;
   font-size: 13px;
   line-height: 1.9;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* ===================================================================
+ * Narrow screens.
+ *
+ * These come last on purpose: they override rules defined anywhere
+ * above, and at equal specificity the cascade takes whichever is
+ * written later. Adding a width override earlier in the file silently
+ * loses to the base rule it was meant to replace.
+ * =================================================================== */
+
+/*
+ * Narrow windows - a split screen far more often than a phone. Three columns
+ * at 1fr each compress to a few characters wide long before they run out of
+ * room, so below this they stack and the view scrolls. The tagline gives up
+ * its space before the wordmark does, rather than squeezing "NovaOS" to "Nc".
+ */
+@media (max-width: 900px) {
+  /*
+   * A plain stack rather than a one-column grid: the columns are flex boxes
+   * sized to fill their track, so in a grid they would divide a fixed row
+   * between them instead of growing. Block flow lets each panel take the
+   * height it asks for and the view scroll.
+   */
+  .layout {
+    display: block;
+    overflow-y: auto;
+    background: var(--bg);
+  }
+
+  .column {
+    display: block;
+    overflow: visible;
+  }
+
+  .panel {
+    border-bottom: 1px solid var(--border);
+  }
+
+  /* The editor is the point of the page; give it a workable height outright. */
+  .panel-editor {
+    height: 340px;
+  }
+
+  /* Nothing in a stack should run on for screens at a time. */
+  .column .panel-body,
+  .column .terminal {
+    max-height: 420px;
+  }
+}
+
+@media (max-width: 620px) {
+  .topbar {
+    gap: 10px;
+    padding: 0 12px;
+  }
+
+  .topbar .tag {
+    display: none;
+  }
+
+  /* The wordmark holds its width; the actions scroll instead of crushing it. */
+  .brand {
+    flex: 0 0 auto;
+  }
+
+  .toolbar {
+    gap: 6px;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .toolbar::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/*
+ * Narrow screens: wide tables become stacked records.
+ *
+ * A measurement table is unreadable at 375px however it is sliced - seven
+ * columns of ticks cannot be made to fit. Below this width a `.reflow` table
+ * drops its header row and each record becomes a small block of label/value
+ * pairs, with the label taken from the cell's own data-label. Every figure
+ * stays on screen and nothing scrolls sideways.
+ *
+ * Cells carry data-label in the markup; a cell without one simply shows its
+ * value, which is what the name column of each table wants.
+ */
+@media (max-width: 760px) {
+  table.reflow,
+  table.reflow tbody,
+  table.reflow tr,
+  table.reflow td {
+    display: block;
+    width: 100%;
+  }
+
+  table.reflow thead {
+    display: none;
+  }
+
+  table.reflow tr {
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--surface);
+    padding: 8px 10px;
+    margin-bottom: 8px;
+  }
+
+  table.reflow tbody tr:hover td {
+    background: none;
+  }
+
+  table.reflow td {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+    border: none;
+    padding: 3px 0;
+    text-align: right;
+  }
+
+  table.reflow td::before {
+    content: attr(data-label);
+    color: var(--text-faint);
+    font-family: system-ui, sans-serif;
+    font-size: 11.5px;
+    text-align: left;
+    white-space: nowrap;
+  }
+
+  /* The record's own name leads the block, not labelled as a field. */
+  table.reflow td.record-name {
+    justify-content: flex-start;
+    font-weight: 600;
+    text-align: left;
+    padding-bottom: 6px;
+    margin-bottom: 4px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  table.reflow td.record-name::before {
+    content: none;
+  }
+
+  /* A cell with nothing to show would otherwise leave a labelled blank. */
+  table.reflow td:empty {
+    display: none;
+  }
+}
+
+/* Side-by-side comparisons stack before their columns get too thin to read.
+   (.tutorial-grid is overridden in styles/labs.css, which owns that rule.) */
+@media (max-width: 900px) {
+  .race-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

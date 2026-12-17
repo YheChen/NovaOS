@@ -223,3 +223,19 @@
   margin: 8px 0 0;
   font-size: 12px;
 }
+
+/* Narrow: the four readouts stack, and the control bar wraps to fit. */
+@media (max-width: 900px) {
+  .mmu-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mmu-controls {
+    flex-wrap: wrap;
+    row-gap: 12px;
+  }
+
+  .mmu-rule {
+    display: none;
+  }
+}

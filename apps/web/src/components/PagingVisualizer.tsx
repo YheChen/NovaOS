@@ -233,7 +233,7 @@ export function PagingVisualizer() {
                 <span className="hint">Translate an address to fault the first page in.</span>
               </div>
             ) : (
-              <table>
+              <table className="reflow">
                 <thead>
                   <tr>
                     <th className="num">VPN</th>
@@ -250,16 +250,18 @@ export function PagingVisualizer() {
                       key={Number(e.vpn)}
                       className={trace && trace.vpn === Number(e.vpn) ? 'hl' : undefined}
                     >
-                      <td className="num">{Number(e.vpn)}</td>
-                      <td className="flag-col">
+                      <td className="record-name">VPN {Number(e.vpn)}</td>
+                      <td data-label="Present" className="flag-col">
                         <Flag on={e.present} />
                       </td>
-                      <td className="num">{e.frame === null ? '—' : Number(e.frame)}</td>
-                      <td>{rwx(e.permissions)}</td>
-                      <td className="flag-col">
+                      <td data-label="Frame" className="num">
+                        {e.frame === null ? '—' : Number(e.frame)}
+                      </td>
+                      <td data-label="Perms">{rwx(e.permissions)}</td>
+                      <td data-label="Dirty" className="flag-col">
                         <Flag on={e.dirty} tone="dirty" />
                       </td>
-                      <td className="flag-col">
+                      <td data-label="Ref" className="flag-col">
                         <Flag on={e.referenced} tone="referenced" />
                       </td>
                     </tr>
@@ -333,7 +335,7 @@ export function PagingVisualizer() {
                 <span className="hint">The first translation fills an entry.</span>
               </div>
             ) : (
-              <table>
+              <table className="reflow">
                 <thead>
                   <tr>
                     <th className="num">PID</th>
@@ -345,10 +347,16 @@ export function PagingVisualizer() {
                 <tbody>
                   {tlb.entries.map((e, i) => (
                     <tr key={i}>
-                      <td className="num">{e.pid}</td>
-                      <td className="num">{Number(e.vpn)}</td>
-                      <td className="num">{Number(e.frame)}</td>
-                      <td className="num muted">{e.insertedAtTick}</td>
+                      <td className="record-name">PID {e.pid}</td>
+                      <td data-label="VPN" className="num">
+                        {Number(e.vpn)}
+                      </td>
+                      <td data-label="Frame" className="num">
+                        {Number(e.frame)}
+                      </td>
+                      <td data-label="Inserted" className="num muted">
+                        {e.insertedAtTick}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
