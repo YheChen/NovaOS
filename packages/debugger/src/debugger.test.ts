@@ -198,3 +198,82 @@ describe('time-travel replay', () => {
     expect(a.output).toBe(b.output);
   });
 });
+
+describe('the debugger reads the debuggee\u2019s memory, not the machine\u2019s', () => {
+  /*
+   * The debuggee runs in its own address space, so every address the debugger
+   * is handed - a frame pointer out of a register, a `malloc` pointer, an
+   * address typed into a watch - is one of its virtual addresses. Reading
+   * physical memory with one of those shows whatever happens to sit at that
+   * number in RAM, which belongs to somebody else.
+   */
+  const HEAP = `int main() {
+  int p = malloc(16);
+  poke(p, 99);
+  int v = peek(p);
+  print(v);
+  return 0;
+}`;
+
+  it('shows the heap at the address the program was given', () => {
+    const dbg = createDebugger(programFrom(HEAP));
+    dbg.addLineBreakpoint(4); // after the poke
+    expect(dbg.continueExecution().pauseReason).toBe('breakpoint');
+
+    const allocated = dbg.getHeapView().blocks.filter((b) => !b.free);
+    expect(allocated).toHaveLength(1);
+    const block = allocated[0] as (typeof allocated)[number];
+
+    // The block is labelled with the pointer `malloc` handed the program, and
+    // reading there finds what the program poked through it.
+    expect(dbg.readWord(block.start)).toBe(99);
+  });
+
+  it('reads a local through the frame pointer', () => {
+    const dbg = createDebugger(
+      programFrom(`int helper(int x) {
+  int y = x * 2;
+  return y + 1;
+}
+int main() { print(helper(7)); return 0; }`),
+    );
+    dbg.addLineBreakpoint(3); // inside helper, after y is assigned
+    const snap = dbg.continueExecution();
+    expect(snap.pauseReason).toBe('breakpoint');
+
+    // y = 7 * 2, sitting in helper's frame.
+    expect(dbg.readWord(snap.registers.sp)).toBe(14);
+    expect(
+      evaluateExpression('mem[SP]', { registers: snap.registers, readWord: dbg.readWord }),
+    ).toEqual({ ok: true, value: 14 });
+  });
+
+  it('walks the call stack through saved frame pointers', () => {
+    const dbg = createDebugger(
+      programFrom(`int inner(int x) { return x + 1; }
+int outer(int x) { return inner(x) + 1; }
+int main() { print(outer(1)); return 0; }`),
+    );
+    dbg.addLineBreakpoint(1);
+    const snap = dbg.continueExecution();
+
+    expect(snap.callStack.map((f) => f.functionName)).toEqual(['inner', 'outer', 'main', '_start']);
+    // Each frame's saved BP is readable and points at the caller's, which is
+    // only true if the walk is reading the debuggee's stack.
+    for (const frame of snap.callStack.slice(0, -1)) {
+      expect(dbg.readWord(frame.basePointer)).toBeGreaterThan(frame.basePointer);
+    }
+  });
+
+  it('reads nothing at an address the process cannot reach', () => {
+    const dbg = createDebugger(programFrom(HEAP));
+    dbg.addLineBreakpoint(4);
+    dbg.continueExecution();
+
+    // Page zero is deliberately unmapped, and nothing is mapped far above the
+    // program. A debugger that read RAM directly would hand back bytes here.
+    expect(dbg.readWord(0)).toBeNull();
+    expect(dbg.readWord(64)).toBeNull();
+    expect(dbg.readWord(0x7fff0)).toBeNull();
+  });
+});

@@ -86,7 +86,10 @@ describe('CPU accesses routed through the MMU (end-to-end)', () => {
   });
 
   it('reports null translation stats when paging is off', () => {
-    expect(createNovaRuntime().getTranslationStats()).toBeNull();
+    // Processes run in their own address spaces by default, so "off" is a
+    // thing a caller has to ask for.
+    expect(createNovaRuntime({ paging: false }).getTranslationStats()).toBeNull();
+    expect(createNovaRuntime().getTranslationStats()).not.toBeNull();
   });
 });
 

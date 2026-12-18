@@ -1,10 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { createSimulationClock, processId } from '@novaos/shared';
+import { createSimulationClock, processId, type ProcessId } from '@novaos/shared';
 import { compileToyC } from '@novaos/compiler';
 import { createAddressSpaces } from './address-space';
 import { createNovaRuntime } from './runtime';
 import { createProgramRunner } from './runner';
 import type { ProgramImage } from './program';
+import type { ProcessMemoryMap } from '@novaos/kernel';
 
 const HELLO = `int main() {
   int a = 5;
@@ -191,33 +192,105 @@ describe('address spaces', () => {
 
     // ...but this one region is deliberately the same memory in both, which is
     // the whole content of the word "shared".
-    const a = spaces.translate(p1, 0x5000, 'write');
-    const b = spaces.translate(p2, 0x5000, 'write');
+    const window = spaces.rangesOf(p1).find((r) => r.kind === 'shared');
+    if (!window) throw new Error('the shared window was not mapped');
+    const a = spaces.translate(p1, window.base, 'write');
+    const b = spaces.translate(p2, window.base, 'write');
     expect(a.ok && b.ok).toBe(true);
     if (!a.ok || !b.ok) return;
     expect(a.value).toBe(1024);
     expect(b.value).toBe(1024);
 
     // And both processes name it by the same virtual address, not the kernel's.
-    expect(spaces.toVirtual(p1, 1024)).toBe(0x5000);
-    expect(spaces.toVirtual(p2, 1024)).toBe(0x5000);
+    expect(spaces.toVirtual(p1, 1024)).toBe(window.base);
+    expect(spaces.toVirtual(p2, 1024)).toBe(window.base);
+
+    /*
+     * The two processes have different-sized segments, so the window is only
+     * at one address in both because it is placed below them. Pin that: if it
+     * ever drifted above the segments it would move with their sizes, and
+     * `shared` would quietly name different words to the two of them.
+     */
+    const lowest = (pid: ProcessId): number =>
+      Math.min(
+        ...spaces
+          .rangesOf(pid)
+          .filter((r) => r.kind !== 'shared')
+          .map((r) => r.base),
+      );
+    expect(window.base).toBeLessThan(lowest(p1));
+    expect(window.base).toBeLessThan(lowest(p2));
   });
 
-  it('refuses a layout in which two ranges would share a page', () => {
+  it('grows the layout for a program too big for the default gaps', () => {
     /*
-     * The virtual layout is fixed while segment sizes are not. Mapping one
-     * range over another would leave the process reading its own stack through
-     * a heap pointer, which is worse than refusing to start it.
+     * The gap between the default bases is 4 KB, and nothing says a program's
+     * code is smaller than that. Packing each range above the one before it is
+     * what keeps a big program mappable; before that it was mapped over itself.
      */
     const built = createAddressSpaces(
-      { ramBytes: 65536, pageSizeBytes: 256, layout: { stackBase: 0x3000 } },
+      { ramBytes: 1 << 20, pageSizeBytes: 256 },
       { clock: createSimulationClock() },
     );
     if (!built.ok) throw new Error('setup failed');
+    const spaces = built.value;
 
-    const result = built.value.install(processId(1), mapOf(4096));
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.code).toBe('address-space/overlapping-ranges');
+    const big = {
+      code: { id: 'code#1', base: 0, size: 8192 },
+      data: { id: 'data#1', base: 8192, size: 256 },
+      heap: { id: 'heap#1', base: 8448, size: 256 },
+      stack: { id: 'stack#1', base: 8704, size: 256 },
+    } as unknown as ProcessMemoryMap;
+
+    const installed = spaces.install(processId(1), big);
+    expect(installed.ok).toBe(true);
+
+    // No two ranges share a page, which is the property the layout owes the
+    // process however big its code is.
+    const ranges = [...spaces.rangesOf(processId(1))].sort((x, y) => x.base - y.base);
+    for (let i = 1; i < ranges.length; i += 1) {
+      const prev = ranges[i - 1] as (typeof ranges)[number];
+      const cur = ranges[i] as (typeof ranges)[number];
+      expect(cur.base).toBeGreaterThanOrEqual(prev.base + prev.size);
+    }
+  });
+
+  it('never lets two ranges share a page, at any code size', () => {
+    /*
+     * The packing is what makes the overlap check in `install` unreachable, so
+     * it is worth holding to across sizes rather than at one. Each of these
+     * crosses a page boundary somewhere the fixed layout used to break on.
+     */
+    for (const codeSize of [256, 3840, 4096, 4352, 9000, 16384]) {
+      const built = createAddressSpaces(
+        { ramBytes: 1 << 20, pageSizeBytes: 256 },
+        { clock: createSimulationClock() },
+      );
+      if (!built.ok) throw new Error('setup failed');
+      const spaces = built.value;
+      spaces.installShared({ base: 0, size: 64 });
+
+      const pid = processId(1);
+      const installed = spaces.install(pid, {
+        code: { id: 'code#1', base: 1 << 16, size: codeSize },
+        data: { id: 'data#1', base: (1 << 16) + 32768, size: 256 },
+        heap: { id: 'heap#1', base: (1 << 16) + 33024, size: 512 },
+        stack: { id: 'stack#1', base: (1 << 16) + 33536, size: 1024 },
+      } as unknown as ProcessMemoryMap);
+      expect(installed.ok, `code size ${codeSize}`).toBe(true);
+
+      const ranges = [...spaces.rangesOf(pid)].sort((x, y) => x.base - y.base);
+      expect(ranges).toHaveLength(5);
+      for (let i = 1; i < ranges.length; i += 1) {
+        const prev = ranges[i - 1] as (typeof ranges)[number];
+        const cur = ranges[i] as (typeof ranges)[number];
+        const prevEnd = prev.base + Math.ceil(prev.size / 256) * 256;
+        expect(
+          cur.base,
+          `code size ${codeSize}: ${prev.kind} into ${cur.kind}`,
+        ).toBeGreaterThanOrEqual(prevEnd);
+      }
+    }
   });
 
   it('forgets a process address space when it is dropped', () => {
@@ -371,7 +444,7 @@ describe('the addresses the kernel hands a process', () => {
 
     // The address is where the region is mapped in the caller, not where the
     // kernel reserved it.
-    expect(Number(address)).toBe(0x5000);
+    expect(Number(address)).toBe(0x100);
     expect(Number(address)).not.toBe(rt.getKernel().getSharedBase());
 
     // `b` read what `a` wrote, and `a` read `b`'s increment: the window works
