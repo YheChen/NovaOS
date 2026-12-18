@@ -40,6 +40,7 @@ import {
   type AddressTranslator,
   type TranslationStats,
 } from './paging';
+import { createAddressSpaces, createIsolatedMemory, type AddressSpaces } from './address-space';
 import { createBufferedOutput } from './output';
 import type { ProgramImage } from './program';
 import * as runtimeEvents from './events';
@@ -48,8 +49,13 @@ export type SchedulerChoice =
   'fifo' | 'round-robin' | 'priority' | 'lottery' | 'sjf' | 'srtf' | 'mlfq';
 
 export interface PagingRuntimeOptions {
-  /** `identity` pre-maps all pages (no faults); `demand` faults pages in per process. */
-  readonly mode?: 'identity' | 'demand';
+  /**
+   * `identity` pre-maps all pages (no faults); `demand` faults pages in per
+   * process but still maps frame N to page N; `isolated` gives each process
+   * its own page table over a shared virtual layout, so the same virtual
+   * address in two processes resolves to different physical memory.
+   */
+  readonly mode?: 'identity' | 'demand' | 'isolated';
   readonly pageSizeBytes?: number;
   readonly tlbCapacity?: number;
 }
@@ -151,6 +157,34 @@ export function createNovaRuntime(options: NovaRuntimeOptions = {}): NovaRuntime
   };
 
   const scheduler = makeScheduler(options.scheduler ?? 'round-robin', quantumTicks);
+  /*
+   * Isolated paging has to exist before the kernel, because the kernel asks it
+   * where a new process's virtual addresses live. The other two modes only
+   * wrap the CPU's memory afterwards.
+   */
+  const pagingOption = options.paging;
+  const pagingOptions = typeof pagingOption === 'object' ? pagingOption : {};
+  const mode = pagingOption ? (pagingOptions.mode ?? 'identity') : null;
+
+  let spaces: AddressSpaces | null = null;
+  if (mode === 'isolated') {
+    const built = createAddressSpaces(
+      {
+        ramBytes,
+        ...(pagingOptions.pageSizeBytes !== undefined
+          ? { pageSizeBytes: pagingOptions.pageSizeBytes }
+          : {}),
+        ...(pagingOptions.tlbCapacity !== undefined
+          ? { tlb: { enabled: pagingOptions.tlbCapacity > 0, capacity: pagingOptions.tlbCapacity } }
+          : {}),
+        seed: options.seed ?? 1,
+      },
+      { clock, random },
+    );
+    if (!built.ok) throw new Error(`Cannot build address spaces: ${built.error.message}`);
+    spaces = built.value;
+  }
+
   const kernel = createKernel({
     bus,
     clock,
@@ -159,24 +193,28 @@ export function createNovaRuntime(options: NovaRuntimeOptions = {}): NovaRuntime
     registerPort,
     output,
     random,
+    ...(spaces ? { addressSpace: spaces } : {}),
     config: { defaultStackBytes: options.stackBytes ?? DEFAULT_STACK_BYTES },
   });
 
   // Optionally route the CPU's memory accesses through an identity-mapped MMU.
   // The kernel keeps the real (physical) memory for setup; only the CPU's view
   // is translated, so behavior is unchanged while accesses walk a page table.
-  const pagingOpt = options.paging;
-  const pagingConfig = { ramBytes, ...(typeof pagingOpt === 'object' ? pagingOpt : {}) };
-  const pagingMode = typeof pagingOpt === 'object' ? (pagingOpt.mode ?? 'identity') : 'identity';
-  const translator: AddressTranslator | null = pagingOpt
-    ? pagingMode === 'demand'
+  const pagingConfig = { ramBytes, ...pagingOptions };
+  const translator: AddressTranslator | null =
+    mode === 'demand'
       ? createDemandPager(pagingConfig, () => {
           const pid = kernel.getCurrentPid();
           return pid === null ? null : Number(pid);
         })
-      : createIdentityPaging(pagingConfig)
-    : null;
-  const cpuMemory = translator ? createTranslatingMemory(memory, translator) : memory;
+      : mode === 'identity'
+        ? createIdentityPaging(pagingConfig)
+        : null;
+  const cpuMemory = spaces
+    ? createIsolatedMemory(memory, spaces, () => kernel.getCurrentPid())
+    : translator
+      ? createTranslatingMemory(memory, translator)
+      : memory;
 
   const syscallTrap: SyscallTrap = { invoke: (request) => kernel.handleSyscall(request) };
   const ctx: VmExecutionContext = { memory: cpuMemory, bus, clock, output, syscallTrap };
@@ -274,6 +312,18 @@ export function createNovaRuntime(options: NovaRuntimeOptions = {}): NovaRuntime
     getSchedulerSnapshot: () => kernel.getSchedulerSnapshot(),
     getMemoryMap: () => kernel.getMemoryMap(),
     getSnapshot: () => ({ kernel: kernel.getSnapshot(), clock: clock.now() }),
-    getTranslationStats: () => translator?.stats() ?? null,
+    getTranslationStats: () => {
+      if (spaces) {
+        const tlb = spaces.mmu.tlb().stats();
+        const frames = spaces.mmu.frames().snapshot();
+        return {
+          translations: tlb.hits + tlb.misses,
+          tlbHits: tlb.hits,
+          tlbMisses: tlb.misses,
+          faults: frames.frames.filter((f) => f.occupant !== null).length,
+        };
+      }
+      return translator?.stats() ?? null;
+    },
   };
 }

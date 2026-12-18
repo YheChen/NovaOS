@@ -1,5 +1,6 @@
 export * from './process-state';
 export * from './pid';
+export * from './address-space';
 export * from './pcb';
 export * from './faults';
 export * from './interrupts';

@@ -27,6 +27,7 @@ import {
   type ProcessFault,
   type ExitReason,
 } from './pcb';
+import type { AddressSpaceManager } from './address-space';
 import { createPidAllocator } from './pid';
 import { SYSCALL_HANDLERS, syscallName } from './syscalls';
 import { createHeap, type Heap, type HeapBlock } from './heap';
@@ -74,6 +75,8 @@ export interface KernelDeps {
   readonly registerPort: RegisterPort;
   readonly output: OutputSink;
   readonly random?: DeterministicRandom;
+  /** Supplied when processes run on virtual addresses rather than physical ones. */
+  readonly addressSpace?: AddressSpaceManager;
   readonly config?: KernelConfig;
 }
 
@@ -134,6 +137,7 @@ function initialRegisters(pc: number, sp: number): RegisterFileSnapshot {
 
 export function createKernel(deps: KernelDeps): Kernel {
   const { bus, clock, memory, scheduler, registerPort, output } = deps;
+  const addressSpace = deps.addressSpace;
   const random = deps.random ?? createSeededRandom(1);
   const config = deps.config ?? {};
   const kernelReservedBytes = config.kernelReservedBytes ?? 1024;
@@ -297,6 +301,7 @@ export function createKernel(deps: KernelDeps): Kernel {
     for (const segment of segments) {
       if (segment) memory.release(segment.id);
     }
+    addressSpace?.drop(pcb.pid);
   }
 
   function dispatchInternal(reason: ContextSwitchReason): ProcessId | null {
@@ -332,7 +337,14 @@ export function createKernel(deps: KernelDeps): Kernel {
       kind: 'code' | 'data' | 'heap' | 'stack',
       size: number,
     ): MemorySegment | null => {
-      const result = memory.reserve({ ownerPid: pid, kind, size, label: `${kind}#${pid}` });
+      const result = memory.reserve({
+        ownerPid: pid,
+        kind,
+        size,
+        label: `${kind}#${pid}`,
+        // Whole pages when these addresses will be mapped; exact bytes otherwise.
+        ...(addressSpace ? { align: addressSpace.pageSizeBytes } : {}),
+      });
       if (!result.ok) return null;
       reserved.push(result.value);
       return result.value;
@@ -375,9 +387,28 @@ export function createKernel(deps: KernelDeps): Kernel {
       const segments = reserveProcessSegments(pid, spec.image, spec);
       if (!segments.ok) return segments;
       memoryMap = segments.value;
-      const entry = (memoryMap.code?.base ?? 0) + (spec.image.entryOffset ?? 0);
-      const stackTop = memoryMap.stack ? memoryMap.stack.base + memoryMap.stack.size : 0;
-      registers = initialRegisters(entry, stackTop);
+      /*
+       * Without an address space the process runs on the physical addresses it
+       * was loaded at. With one, the same image is built at a shared virtual
+       * layout and the MMU points those addresses at this process's own frames.
+       */
+      if (addressSpace) {
+        const layout = addressSpace.install(pid, memoryMap);
+        if (!layout.ok) {
+          for (const segment of [memoryMap.code, memoryMap.data, memoryMap.heap, memoryMap.stack]) {
+            if (segment) memory.release(segment.id);
+          }
+          return layout;
+        }
+        registers = initialRegisters(
+          layout.value.entry + (spec.image.entryOffset ?? 0),
+          layout.value.stackTop,
+        );
+      } else {
+        const entry = (memoryMap.code?.base ?? 0) + (spec.image.entryOffset ?? 0);
+        const stackTop = memoryMap.stack ? memoryMap.stack.base + memoryMap.stack.size : 0;
+        registers = initialRegisters(entry, stackTop);
+      }
     }
 
     const pcb: ProcessControlBlock = {
