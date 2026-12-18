@@ -496,3 +496,49 @@
   color: var(--text-faint);
   font-size: 11.5px;
 }
+
+/*
+ * Narrow: the trace stays a table.
+ *
+ * It is a log, and its whole point is reading down the counter column to watch
+ * two threads overwrite each other. Breaking each step into a card would put
+ * the sequence on separate pages. So it tightens instead - smaller type, less
+ * padding - and the register column, the one value recoverable from the rest,
+ * steps aside to make room.
+ */
+@media (max-width: 760px) {
+  .race-trace table {
+    font-size: 11px;
+  }
+
+  .race-trace th,
+  .race-trace td {
+    padding: 4px 4px;
+  }
+
+  .race-trace th:nth-child(5),
+  .race-trace td:nth-child(5) {
+    display: none;
+  }
+
+  .conc-lab .conc-controls {
+    gap: 14px;
+  }
+}
+
+/*
+ * Narrow: the tutorial sidebar sits above the step rather than beside it.
+ * A 240px rail next to a 375px screen leaves the step itself too thin to
+ * hold a sentence.
+ */
+@media (max-width: 900px) {
+  .tutorial-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+  }
+
+  .tutorial-viewer {
+    border-top: 1px solid var(--border);
+    padding-top: 16px;
+  }
+}

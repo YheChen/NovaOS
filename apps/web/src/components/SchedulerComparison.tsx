@@ -54,7 +54,7 @@ const numCls = (isBest: boolean): string => (isBest ? 'num best' : 'num');
 function MetricsTable({ result }: { result: ComparisonResult }) {
   const b = bests(result.runs);
   return (
-    <table className="sched-table sched-metrics" data-testid="metrics-table">
+    <table className="sched-table sched-metrics reflow" data-testid="metrics-table">
       <thead>
         <tr>
           <th>Algorithm</th>
@@ -78,14 +78,22 @@ function MetricsTable({ result }: { result: ComparisonResult }) {
       <tbody>
         {result.runs.map(({ metrics: m }) => (
           <tr key={m.algorithm} data-testid={`metrics-row-${m.algorithm}`}>
-            <td>{m.displayName}</td>
-            <td className={numCls(m.avgTurnaround === b.turnaround)}>
+            <td className="record-name">{m.displayName}</td>
+            <td data-label="Avg turnaround" className={numCls(m.avgTurnaround === b.turnaround)}>
               {m.avgTurnaround.toFixed(2)}
             </td>
-            <td className={numCls(m.avgWaiting === b.waiting)}>{m.avgWaiting.toFixed(2)}</td>
-            <td className={numCls(m.avgResponse === b.response)}>{m.avgResponse.toFixed(2)}</td>
-            <td className={numCls(m.throughput === b.throughput)}>{m.throughput.toFixed(3)}</td>
-            <td className={numCls(m.contextSwitches === b.switches)}>{m.contextSwitches}</td>
+            <td data-label="Avg waiting" className={numCls(m.avgWaiting === b.waiting)}>
+              {m.avgWaiting.toFixed(2)}
+            </td>
+            <td data-label="Avg response" className={numCls(m.avgResponse === b.response)}>
+              {m.avgResponse.toFixed(2)}
+            </td>
+            <td data-label="Throughput" className={numCls(m.throughput === b.throughput)}>
+              {m.throughput.toFixed(3)}
+            </td>
+            <td data-label="Ctx switches" className={numCls(m.contextSwitches === b.switches)}>
+              {m.contextSwitches}
+            </td>
           </tr>
         ))}
       </tbody>
@@ -202,7 +210,7 @@ export function SchedulerComparison() {
             Jobs <span className="detail">{workload.jobs.length} of them, shared by every run</span>
           </div>
           <div className="panel-body">
-            <table className="sched-table sched-jobs">
+            <table className="sched-table sched-jobs reflow">
               <thead>
                 <tr>
                   <th>Job</th>
@@ -220,16 +228,22 @@ export function SchedulerComparison() {
               <tbody>
                 {workload.jobs.map((j) => (
                   <tr key={Number(j.pid)}>
-                    <td>
+                    <td className="record-name">
                       <span
                         className="thread-dot"
                         style={{ background: colorFor(Number(j.pid)) }}
                       />
                       {j.label}
                     </td>
-                    <td className="num">{j.arrival}</td>
-                    <td className="num">{j.burst}</td>
-                    <td className="num">{j.priority}</td>
+                    <td data-label="Arrival" className="num">
+                      {j.arrival}
+                    </td>
+                    <td data-label="Burst" className="num">
+                      {j.burst}
+                    </td>
+                    <td data-label="Priority" className="num">
+                      {j.priority}
+                    </td>
                   </tr>
                 ))}
               </tbody>

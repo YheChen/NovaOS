@@ -153,7 +153,7 @@ export function FilesLab() {
                 {entries.length} {entries.length === 1 ? 'entry' : 'entries'}
               </span>
             </h3>
-            <table data-testid="files-listing">
+            <table className="reflow" data-testid="files-listing">
               <thead>
                 <tr>
                   <th>Name</th>
@@ -165,12 +165,16 @@ export function FilesLab() {
               <tbody>
                 {entries.map((e) => (
                   <tr key={e.name}>
-                    <td className="entry-name">
+                    <td className="entry-name record-name">
                       {e.name}
                       {e.kind === 'directory' ? '/' : ''}
                     </td>
-                    <td className="muted">{e.kind}</td>
-                    <td className="num muted">{e.sizeBytes}</td>
+                    <td data-label="Kind" className="muted">
+                      {e.kind}
+                    </td>
+                    <td data-label="Size" className="num muted">
+                      {e.sizeBytes}
+                    </td>
                     <td className="actions">
                       <div className="row-actions">
                         {e.kind === 'file' && (
