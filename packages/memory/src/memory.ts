@@ -128,7 +128,27 @@ export function createMemory(sizeBytes: number = DEFAULT_RAM_BYTES): Memory {
           }),
         );
       }
-      const index = freeBlocks.findIndex((block) => block.size >= request.size);
+      const align = request.align ?? 1;
+      if (!Number.isInteger(align) || align < 1) {
+        return err(
+          novaError({
+            code: 'memory/invalid-alignment',
+            severity: 'recoverable',
+            message: `Alignment must be a positive integer, got ${request.align}.`,
+          }),
+        );
+      }
+      /*
+       * With alignment the usable part of a block starts at the next multiple
+       * of `align`, so a block is only big enough once that padding is counted.
+       * The size is rounded up too, which keeps the block after this one
+       * aligned as well.
+       */
+      const alignUp = (n: number): number => Math.ceil(n / align) * align;
+      const size = alignUp(request.size);
+      const index = freeBlocks.findIndex(
+        (block) => alignUp(block.base) - block.base + size <= block.size,
+      );
       const block = index >= 0 ? freeBlocks[index] : undefined;
       if (!block) {
         return err(
@@ -139,13 +159,21 @@ export function createMemory(sizeBytes: number = DEFAULT_RAM_BYTES): Memory {
           }),
         );
       }
-      const base = block.base;
-      const remaining = block.size - request.size;
+      const base = alignUp(block.base);
+      const padding = base - block.base;
+      // Padding before an aligned base stays free, so it can be used by a
+      // smaller or less strictly aligned request later.
+      if (padding > 0) freeBlocks.splice(index, 0, { base: block.base, size: padding });
+      const remaining = block.size - padding - size;
+      const blockIndex = padding > 0 ? index + 1 : index;
       if (remaining === 0) {
-        freeBlocks.splice(index, 1);
+        freeBlocks.splice(blockIndex, 1);
       } else {
-        block.base = base + request.size;
-        block.size = remaining;
+        const target = freeBlocks[blockIndex];
+        if (target) {
+          target.base = base + size;
+          target.size = remaining;
+        }
       }
       const id = segmentId(`seg-${nextSegment}`);
       nextSegment += 1;
@@ -154,7 +182,7 @@ export function createMemory(sizeBytes: number = DEFAULT_RAM_BYTES): Memory {
         ownerPid: request.ownerPid,
         kind: request.kind,
         base,
-        size: request.size,
+        size,
         permissions: request.permissions ?? defaultPermissions(request.kind),
         label: request.label ?? request.kind,
       };

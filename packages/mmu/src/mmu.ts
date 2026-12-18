@@ -187,6 +187,44 @@ export function createMmu(config: MmuConfig, deps: MmuDeps): Result<Mmu> {
 
     const table = getOrCreate(pid);
     const tick = clock.now() as number;
+
+    /*
+     * Permissions are checked before the TLB is consulted, not only on the
+     * walk. A TLB that answers without checking would let the first allowed
+     * access to a page license every later one: read a code page once, and the
+     * write that follows would be served from the cache and quietly succeed.
+     * Real hardware caches the permission bits alongside the frame; checking
+     * the entry here is the same guarantee, and the TLB still saves the walk.
+     */
+    const permissionCheck = table.entry(vpn);
+    if (!allowed(permissionCheck.permissions, kind)) {
+      steps.push({
+        stage: 'protection-fault',
+        label: `Protection fault: ${kind} not permitted`,
+        detail: {
+          read: permissionCheck.permissions.read,
+          write: permissionCheck.permissions.write,
+          execute: permissionCheck.permissions.execute,
+        },
+      });
+      lastTranslation = {
+        pid: pid as number,
+        virtualAddress: address as number,
+        vpn: vpn as number,
+        offset,
+        frame: null,
+        physicalAddress: null,
+        steps,
+      };
+      return err(
+        novaError({
+          code: 'mmu/protection-fault',
+          severity: 'recoverable',
+          message: `${kind} access to VPN ${vpn as number} violates page permissions.`,
+        }),
+      );
+    }
+
     const tlbResult = tlb.lookup(pid as number, vpn, tick);
 
     let frame: number;

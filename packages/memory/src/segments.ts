@@ -28,6 +28,12 @@ export interface ReserveRequest {
   readonly size: number;
   readonly permissions?: MemoryPermissions;
   readonly label?: string;
+  /**
+   * Round the base up to a multiple of this many bytes, and the size with it.
+   * Paged systems allocate whole pages: a segment that straddles a page
+   * boundary cannot be described by a page-table entry at all.
+   */
+  readonly align?: number;
 }
 
 export interface FragmentationSummary {
