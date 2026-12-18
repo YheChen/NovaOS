@@ -135,6 +135,91 @@ describe('address spaces', () => {
     expect(r.ok).toBe(false);
   });
 
+  it('translates a heap address both ways, so a syscall can hand one back', () => {
+    const built = createAddressSpaces(
+      { ramBytes: 65536, pageSizeBytes: 256 },
+      { clock: createSimulationClock() },
+    );
+    if (!built.ok) throw new Error('setup failed');
+    const spaces = built.value;
+    const pid = processId(1);
+    // mapOf puts the heap 512 bytes into the process's physical memory.
+    spaces.install(pid, mapOf(4096));
+
+    /*
+     * The allocator works in physical addresses; the process only ever sees
+     * virtual ones. Within a range the two differ by a fixed offset, so the
+     * sixteenth byte of the heap is the sixteenth byte either way round.
+     */
+    expect(spaces.toVirtual(pid, 4096 + 512 + 16)).toBe(0x3000 + 16);
+    expect(spaces.toPhysical(pid, 0x3000 + 16)).toBe(4096 + 512 + 16);
+  });
+
+  it('refuses to translate an address the process does not own', () => {
+    const built = createAddressSpaces(
+      { ramBytes: 65536, pageSizeBytes: 256 },
+      { clock: createSimulationClock() },
+    );
+    if (!built.ok) throw new Error('setup failed');
+    const spaces = built.value;
+    const pid = processId(1);
+    spaces.install(pid, mapOf(4096));
+
+    // Another process's memory, and an address this one never mapped.
+    expect(spaces.toVirtual(pid, 8192)).toBeNull();
+    expect(spaces.toPhysical(pid, 0x0)).toBeNull();
+    expect(spaces.toPhysical(pid, 0x9999)).toBeNull();
+  });
+
+  it('maps the shared region into every process at one virtual base', () => {
+    const built = createAddressSpaces(
+      { ramBytes: 65536, pageSizeBytes: 256 },
+      { clock: createSimulationClock() },
+    );
+    if (!built.ok) throw new Error('setup failed');
+    const spaces = built.value;
+    spaces.installShared({ base: 1024, size: 256 });
+
+    const p1 = processId(1);
+    const p2 = processId(2);
+    expect(spaces.install(p1, mapOf(4096)).ok).toBe(true);
+    expect(spaces.install(p2, mapOf(8192)).ok).toBe(true);
+
+    // Everything else at a given virtual address is private to the process...
+    expect(spaces.translate(p1, 0x1000, 'read')).toEqual(spaces.translate(p1, 0x1000, 'read'));
+    expect(spaces.translate(p1, 0x1000, 'read')).not.toEqual(spaces.translate(p2, 0x1000, 'read'));
+
+    // ...but this one region is deliberately the same memory in both, which is
+    // the whole content of the word "shared".
+    const a = spaces.translate(p1, 0x5000, 'write');
+    const b = spaces.translate(p2, 0x5000, 'write');
+    expect(a.ok && b.ok).toBe(true);
+    if (!a.ok || !b.ok) return;
+    expect(a.value).toBe(1024);
+    expect(b.value).toBe(1024);
+
+    // And both processes name it by the same virtual address, not the kernel's.
+    expect(spaces.toVirtual(p1, 1024)).toBe(0x5000);
+    expect(spaces.toVirtual(p2, 1024)).toBe(0x5000);
+  });
+
+  it('refuses a layout in which two ranges would share a page', () => {
+    /*
+     * The virtual layout is fixed while segment sizes are not. Mapping one
+     * range over another would leave the process reading its own stack through
+     * a heap pointer, which is worse than refusing to start it.
+     */
+    const built = createAddressSpaces(
+      { ramBytes: 65536, pageSizeBytes: 256, layout: { stackBase: 0x3000 } },
+      { clock: createSimulationClock() },
+    );
+    if (!built.ok) throw new Error('setup failed');
+
+    const result = built.value.install(processId(1), mapOf(4096));
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.code).toBe('address-space/overlapping-ranges');
+  });
+
   it('forgets a process address space when it is dropped', () => {
     const built = createAddressSpaces(
       { ramBytes: 65536, pageSizeBytes: 256 },
@@ -188,6 +273,150 @@ describe('a process running in its own address space', () => {
 
     // Both run at identical virtual addresses, interleaved, and both are right.
     expect(rt.getOutputLines().filter((l) => l === '15')).toHaveLength(2);
+  });
+});
+
+/**
+ * A syscall that returns an address is only useful if the process can
+ * dereference what it gets back. `malloc` and `shared` both name memory the
+ * kernel reserved, in addresses only the kernel can see, so both have to be
+ * translated into the caller's own address space on the way out.
+ */
+describe('the addresses the kernel hands a process', () => {
+  /** Runs two programs together under isolated paging, with a fixed quantum. */
+  function runPair(sourceA: string, sourceB: string) {
+    const rt = createNovaRuntime({
+      scheduler: 'round-robin',
+      quantumTicks: 8,
+      maxSteps: 400_000,
+      paging: { mode: 'isolated' },
+    });
+    rt.boot();
+    const a = rt.spawn('a', compile(sourceA));
+    const b = rt.spawn('b', compile(sourceB));
+    rt.run();
+    return { rt, a, b, lines: rt.getOutputLines() };
+  }
+
+  it('gives each process a heap pointer it can use and its neighbour cannot reach', () => {
+    /*
+     * Both processes malloc before either reads, so both are holding the same
+     * virtual pointer at the same time. The pipe pins down the order: `a`
+     * writes and parks on `receive`, `b` writes the very same address, then
+     * wakes `a` to read it back.
+     */
+    const { rt, a, b, lines } = runPair(
+      `int main() {
+  int p = malloc(4);
+  poke(p, 111);
+  print(p);
+  receive(0);
+  print(peek(p));
+  return 0;
+}`,
+      `int main() {
+  int q = malloc(4);
+  poke(q, 222);
+  print(q);
+  send(0, 1);
+  return 0;
+}`,
+    );
+
+    expect(lines).toHaveLength(3);
+    const [pointerA, pointerB, readBack] = lines;
+
+    // One address, handed to both, and it is the virtual heap base rather than
+    // either process's physical heap segment.
+    expect(pointerA).toBe(pointerB);
+    expect(Number(pointerA)).toBe(0x3000);
+
+    const kernel = rt.getKernel();
+    const heapA = kernel.getProcess(a)?.memoryMap.heap;
+    const heapB = kernel.getProcess(b)?.memoryMap.heap;
+    expect(heapA?.base).toBeDefined();
+    expect(heapA?.base).not.toBe(heapB?.base);
+    expect(Number(pointerA)).not.toBe(heapA?.base);
+
+    /*
+     * This is the isolation. `b` wrote 222 through a pointer numerically equal
+     * to `a`'s, and `a` still reads its own 111 - because that pointer means
+     * `b`'s heap when `b` uses it. A pointer is not a capability here; there is
+     * no address `b` can name that reaches `a`.
+     */
+    expect(readBack).toBe('111');
+  });
+
+  it('lets two processes meet in shared memory, which is the one region they share', () => {
+    const { rt, lines } = runPair(
+      `int main() {
+  print(shared(0));
+  poke(shared(0), 7);
+  send(0, 1);
+  receive(1);
+  print(peek(shared(0)));
+  return 0;
+}`,
+      `int main() {
+  receive(0);
+  print(peek(shared(0)));
+  poke(shared(0), peek(shared(0)) + 1);
+  send(1, 1);
+  return 0;
+}`,
+    );
+
+    expect(lines).toHaveLength(3);
+    const [address, seenByB, seenByA] = lines;
+
+    // The address is where the region is mapped in the caller, not where the
+    // kernel reserved it.
+    expect(Number(address)).toBe(0x5000);
+    expect(Number(address)).not.toBe(rt.getKernel().getSharedBase());
+
+    // `b` read what `a` wrote, and `a` read `b`'s increment: the window works
+    // in both directions, which is exactly what the heap must not do.
+    expect(seenByB).toBe('7');
+    expect(seenByA).toBe('8');
+  });
+
+  it('frees a block through the virtual pointer it handed out', () => {
+    const report = createProgramRunner().run(
+      'free.c',
+      `int main() {
+  int p = malloc(8);
+  free(p);
+  int q = malloc(8);
+  print(q - p);
+  return 0;
+}`,
+    );
+
+    /*
+     * The freed block came back, so `free` resolved the pointer to the
+     * physical address the allocator knows. Had it passed the virtual address
+     * straight through, the free would have failed silently and `q` would sit
+     * after `p` instead of on top of it.
+     */
+    expect(report.ok).toBe(true);
+    expect(report.output.trim()).toBe('0');
+  });
+
+  it('ignores a free of an address the process does not own', () => {
+    const report = createProgramRunner().run(
+      'bogus.c',
+      `int main() {
+  int p = malloc(8);
+  free(p + 100000);
+  int q = malloc(8);
+  print(q - p);
+  return 0;
+}`,
+    );
+
+    // Nothing was freed, so the next block sits after the first one.
+    expect(report.ok).toBe(true);
+    expect(report.output.trim()).toBe('8');
   });
 });
 

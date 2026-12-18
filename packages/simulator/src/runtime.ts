@@ -55,13 +55,12 @@ export interface PagingRuntimeOptions {
    * its own page table over a shared virtual layout, so the same virtual
    * address in two processes resolves to different physical memory.
    *
-   * `isolated` is not yet the default because two syscalls still hand out raw
-   * physical addresses that no address space maps: `malloc` returns an offset
-   * into the process's heap segment, and `shared` returns the base of the
-   * shared-memory region. A program that pokes either address faults. Making
-   * them return virtual addresses - and mapping the shared region into every
-   * address space, which is what shared memory means - is what that flip waits
-   * on.
+   * `isolated` is what `createProgramRunner` runs programs under. It is not
+   * the default here because this runtime also backs the debugger, which reads
+   * memory physically - `readWord` and the heap view go straight to RAM, and
+   * the register values they walk from (a frame pointer, say) are virtual
+   * under `isolated`. Giving the debugger a translated view of memory is its
+   * own piece of work; until then, callers that want isolation ask for it.
    */
   readonly mode?: 'identity' | 'demand' | 'isolated';
   readonly pageSizeBytes?: number;

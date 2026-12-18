@@ -131,7 +131,17 @@ export function createProgramRunner(): ProgramRunner {
         };
       }
 
-      const runtime = createNovaRuntime({ scheduler: 'round-robin', quantumTicks: 8 });
+      /*
+       * Programs run in their own address spaces. A wild pointer faults
+       * instead of landing in another process's memory, and the addresses a
+       * program is handed - a `malloc` pointer, a `shared` word - are its own
+       * rather than the kernel's view of RAM.
+       */
+      const runtime = createNovaRuntime({
+        scheduler: 'round-robin',
+        quantumTicks: 8,
+        paging: { mode: 'isolated' },
+      });
       runtime.boot();
       const name = path.split('/').pop() ?? 'program';
       const pid = runtime.spawn(name, {

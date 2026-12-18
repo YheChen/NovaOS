@@ -180,6 +180,50 @@ export function createKernel(deps: KernelDeps): Kernel {
     return heap;
   };
 
+  /*
+   * A syscall that returns an address has to return one the caller can
+   * dereference. The allocator works in physical addresses inside the heap
+   * segment, which is exactly what the process runs on when there is no
+   * address space; when there is one, that segment is mapped at a fixed
+   * virtual base, so the pointer is translated on the way out and back again
+   * on the way in. Anything else hands the process a number that belongs to
+   * the kernel's view of memory and faults the moment it is used.
+   */
+  function heapAllocFor(pid: ProcessId, size: number): number {
+    const heap = heapFor(pid);
+    if (!heap) return 0;
+    const physical = heap.malloc(size);
+    if (physical === 0 || !addressSpace) return physical;
+    const virtual = addressSpace.toVirtual(pid, physical);
+    if (virtual === null) {
+      // Nothing in this process's space maps its own heap. Hand the block back
+      // rather than leak it, and report the allocation as the failure it is.
+      heap.free(physical);
+      return 0;
+    }
+    return virtual;
+  }
+
+  function heapFreeFor(pid: ProcessId, address: number): boolean {
+    const heap = heapFor(pid);
+    if (!heap) return false;
+    if (!addressSpace) return heap.free(address);
+    const physical = addressSpace.toPhysical(pid, address);
+    return physical === null ? false : heap.free(physical);
+  }
+
+  /*
+   * `shared(i)` names word `i` of the shared region. That region sits outside
+   * every process's own segments, so it is reachable at all only because it is
+   * mapped into every address space - and the address the process gets back is
+   * the one it is mapped at there, not the kernel's.
+   */
+  function sharedAddressFor(pid: ProcessId, index: number): number {
+    const physical = sharedBase + index * 4;
+    if (!addressSpace) return physical;
+    return addressSpace.toVirtual(pid, physical) ?? 0;
+  }
+
   const now = () => clock.now();
   const schedContext = (): SchedulingContext => ({ currentPid, tick: now(), random });
 
@@ -513,8 +557,16 @@ export function createKernel(deps: KernelDeps): Kernel {
             kind: 'data',
             size: SHARED_REGION_BYTES,
             label: 'shared',
+            // Whole pages when this region will be mapped into every address
+            // space - both so it can be described by page-table entries at
+            // all, and so no other segment shares a page with it and becomes
+            // reachable through the one window processes are allowed.
+            ...(addressSpace ? { align: addressSpace.pageSizeBytes } : {}),
           });
-          if (sharedSeg.ok) sharedBase = sharedSeg.value.base;
+          if (sharedSeg.ok) {
+            sharedBase = sharedSeg.value.base;
+            addressSpace?.installShared({ base: sharedBase, size: sharedSeg.value.size });
+          }
         } else if (stage === 'scheduler') {
           bus.publish(
             events.schedulerInitializedEvent(
@@ -573,11 +625,11 @@ export function createKernel(deps: KernelDeps): Kernel {
         tick: request.tick,
         writeOutput,
         emitOutput: (value, text) => emitOutput(pid, value, text),
-        heapAlloc: (size) => heapFor(pid)?.malloc(size) ?? 0,
-        heapFree: (address) => heapFor(pid)?.free(address) ?? false,
+        heapAlloc: (size) => heapAllocFor(pid, size),
+        heapFree: (address) => heapFreeFor(pid, address),
         acquireLock: (id) => acquireLockFor(id, pid),
         releaseLock: (id) => releaseLockFor(id, pid),
-        sharedAddress: (index) => sharedBase + index * 4,
+        sharedAddress: (index) => sharedAddressFor(pid, index),
         pipeSend: (id, value) => pipeSend(id, value),
         pipeReceive: (id) => pipeReceive(id),
       });
