@@ -1,6 +1,11 @@
 import { ok, err, novaError, asAddress, type ProcessId, type Result } from '@novaos/shared';
 import type { SimulationClock, DeterministicRandom } from '@novaos/shared';
-import type { AddressSpaceManager, VirtualLayout, ProcessMemoryMap } from '@novaos/kernel';
+import type {
+  AddressSpaceManager,
+  VirtualLayout,
+  ProcessMemoryMap,
+  SharedRegion,
+} from '@novaos/kernel';
 import type { MemorySegment } from '@novaos/memory';
 import type { MemoryPort } from '@novaos/cpu';
 import {
@@ -27,6 +32,11 @@ import {
  * This works because the programs here are position independent: jumps are
  * PC-relative and Toy C has no globals, so no absolute address is baked into
  * an image at build time.
+ *
+ * Shared memory is the single, deliberate hole in this. The kernel's shared
+ * region is mapped into every process at the same virtual base, so the same
+ * physical frames appear in every page table - which is the whole of what
+ * `shared(i)` promises. Everything else a process can name is its own.
  */
 
 /** Where each segment sits in every process's virtual address space. */
@@ -35,6 +45,8 @@ export interface VirtualMapLayout {
   readonly dataBase: number;
   readonly heapBase: number;
   readonly stackBase: number;
+  /** Where the kernel's shared region appears, identically in every process. */
+  readonly sharedBase: number;
 }
 
 export interface AddressSpaceConfig {
@@ -61,18 +73,24 @@ export interface AddressSpaces extends AddressSpaceManager {
 }
 
 export interface VirtualRange {
-  readonly kind: 'code' | 'data' | 'heap' | 'stack';
+  readonly kind: 'code' | 'data' | 'heap' | 'stack' | 'shared';
   readonly base: number;
   readonly size: number;
+  /** The physical address `base` maps to; the two differ by a fixed offset. */
+  readonly physicalBase: number;
   readonly permissions: PagePermissions;
 }
 
-/** Page 0 is deliberately left unmapped, so a null dereference has nowhere to land. */
+/**
+ * Page 0 is deliberately left unmapped, so a null dereference has nowhere to
+ * land. The shared region goes last, above a default 4 KB stack.
+ */
 const DEFAULT_LAYOUT: VirtualMapLayout = {
   codeBase: 0x1000,
   dataBase: 0x2000,
   heapBase: 0x3000,
   stackBase: 0x4000,
+  sharedBase: 0x5000,
 };
 
 const RW: PagePermissions = { read: true, write: true, execute: false };
@@ -105,6 +123,8 @@ export function createAddressSpaces(
   const mmu = mmuResult.value;
 
   const spaces = new Map<number, VirtualRange[]>();
+  /** The kernel's shared region, once it has declared one. */
+  let shared: SharedRegion | null = null;
 
   const rangesFor = (map: ProcessMemoryMap): VirtualRange[] => {
     const planned: Array<[MemorySegment | null, VirtualRange['kind'], number, PagePermissions]> = [
@@ -115,7 +135,23 @@ export function createAddressSpaces(
     ];
     const out: VirtualRange[] = [];
     for (const [segment, kind, base, permissions] of planned) {
-      if (segment) out.push({ kind, base, size: segment.size, permissions });
+      if (segment)
+        out.push({ kind, base, size: segment.size, physicalBase: segment.base, permissions });
+    }
+    /*
+     * Every other range is private: the same virtual address in two processes
+     * points at different frames. This one is the exception, and deliberately
+     * so - the same physical frames at the same virtual base in every process
+     * is what makes `shared(i)` name the same word to both of them.
+     */
+    if (shared) {
+      out.push({
+        kind: 'shared',
+        base: layout.sharedBase,
+        size: shared.size,
+        physicalBase: shared.base,
+        permissions: RW,
+      });
     }
     return out;
   };
@@ -141,17 +177,6 @@ export function createAddressSpaces(
 
   function install(pid: ProcessId, map: ProcessMemoryMap): Result<VirtualLayout> {
     const ranges = rangesFor(map);
-    const segments: Array<[MemorySegment, VirtualRange]> = [];
-    const pairs: Array<[MemorySegment | null, VirtualRange['kind']]> = [
-      [map.code, 'code'],
-      [map.data, 'data'],
-      [map.heap, 'heap'],
-      [map.stack, 'stack'],
-    ];
-    for (const [segment, kind] of pairs) {
-      const range = ranges.find((r) => r.kind === kind);
-      if (segment && range) segments.push([segment, range]);
-    }
 
     /*
      * A segment that does not start on a page boundary would need its frames
@@ -160,17 +185,45 @@ export function createAddressSpaces(
      * possibility rather than a theoretical one: say so instead of mapping the
      * wrong bytes.
      */
-    for (const [segment] of segments) {
-      if (segment.base % pageSizeBytes !== 0) {
+    for (const range of ranges) {
+      if (range.physicalBase % pageSizeBytes !== 0) {
         return err(
           novaError({
             code: 'address-space/unaligned-segment',
             severity: 'recoverable',
             message:
-              `Segment "${segment.label}" starts at 0x${segment.base.toString(16)}, which is not a ` +
-              `multiple of the ${pageSizeBytes}-byte page size, so it cannot be mapped.`,
+              `The ${range.kind} range is backed by physical 0x${range.physicalBase.toString(16)}, ` +
+              `which is not a multiple of the ${pageSizeBytes}-byte page size, so it cannot be mapped.`,
           }),
         );
+      }
+    }
+
+    /*
+     * The virtual layout is fixed while segment sizes are not, so a large
+     * enough segment can run into the base of the next one. Two ranges over
+     * the same page means the second mapping silently replaces the first, and
+     * the process reads another of its own segments through a pointer that
+     * looks right. Refuse instead.
+     */
+    for (let i = 0; i < ranges.length; i += 1) {
+      for (let j = i + 1; j < ranges.length; j += 1) {
+        const a = ranges[i] as VirtualRange;
+        const b = ranges[j] as VirtualRange;
+        const aEnd = a.base + Math.ceil(a.size / pageSizeBytes) * pageSizeBytes;
+        const bEnd = b.base + Math.ceil(b.size / pageSizeBytes) * pageSizeBytes;
+        if (a.base < bEnd && b.base < aEnd) {
+          return err(
+            novaError({
+              code: 'address-space/overlapping-ranges',
+              severity: 'recoverable',
+              message:
+                `The ${a.kind} range (0x${a.base.toString(16)}, ${a.size} bytes) and the ` +
+                `${b.kind} range (0x${b.base.toString(16)}, ${b.size} bytes) share a page, so ` +
+                `one would be mapped over the other.`,
+            }),
+          );
+        }
       }
     }
 
@@ -178,11 +231,11 @@ export function createAddressSpaces(
     // this pid, because that is when the page table is created.
     const table = mmu.addressSpace(pid, permissionsFactory(ranges));
 
-    for (const [segment, range] of segments) {
-      const pages = Math.ceil(segment.size / pageSizeBytes);
+    for (const range of ranges) {
+      const pages = Math.ceil(range.size / pageSizeBytes);
       for (let i = 0; i < pages; i += 1) {
         const vpn = asVpn(Math.floor(range.base / pageSizeBytes) + i);
-        const pfn = asPfn(Math.floor(segment.base / pageSizeBytes) + i);
+        const pfn = asPfn(Math.floor(range.physicalBase / pageSizeBytes) + i);
         table.map(vpn, pfn, range.permissions);
       }
     }
@@ -196,6 +249,37 @@ export function createAddressSpaces(
     });
   }
 
+  function installShared(region: SharedRegion): void {
+    shared = region;
+  }
+
+  const rangesOf = (pid: ProcessId): readonly VirtualRange[] => spaces.get(pid as number) ?? [];
+
+  /*
+   * A range maps a contiguous run of physical bytes at a contiguous run of
+   * virtual ones, so within a range the two differ by a fixed offset and the
+   * translation is arithmetic rather than a page-table walk. That is what lets
+   * the kernel hand a process an address it can actually dereference without
+   * the kernel itself knowing anything about pages.
+   */
+  function toVirtual(pid: ProcessId, physical: number): number | null {
+    for (const r of rangesOf(pid)) {
+      if (physical >= r.physicalBase && physical < r.physicalBase + r.size) {
+        return r.base + (physical - r.physicalBase);
+      }
+    }
+    return null;
+  }
+
+  function toPhysical(pid: ProcessId, virtual: number): number | null {
+    for (const r of rangesOf(pid)) {
+      if (virtual >= r.base && virtual < r.base + r.size) {
+        return r.physicalBase + (virtual - r.base);
+      }
+    }
+    return null;
+  }
+
   function drop(pid: ProcessId): void {
     mmu.dropAddressSpace(pid);
     spaces.delete(pid as number);
@@ -207,9 +291,18 @@ export function createAddressSpaces(
     return ok(result.value.physicalAddress as number);
   }
 
-  const rangesOf = (pid: ProcessId): readonly VirtualRange[] => spaces.get(pid as number) ?? [];
-
-  return ok({ install, drop, translate, rangesOf, layout, mmu, pageSizeBytes });
+  return ok({
+    install,
+    drop,
+    installShared,
+    toVirtual,
+    toPhysical,
+    translate,
+    rangesOf,
+    layout,
+    mmu,
+    pageSizeBytes,
+  });
 }
 
 /**
