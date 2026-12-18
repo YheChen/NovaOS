@@ -55,12 +55,11 @@ export interface PagingRuntimeOptions {
    * its own page table over a shared virtual layout, so the same virtual
    * address in two processes resolves to different physical memory.
    *
-   * `isolated` is what `createProgramRunner` runs programs under. It is not
-   * the default here because this runtime also backs the debugger, which reads
-   * memory physically - `readWord` and the heap view go straight to RAM, and
-   * the register values they walk from (a frame pointer, say) are virtual
-   * under `isolated`. Giving the debugger a translated view of memory is its
-   * own piece of work; until then, callers that want isolation ask for it.
+   * `isolated` is the default, and the only mode in which the word "isolated"
+   * means anything: under the other two a stray pointer still lands in
+   * another process's memory. The other modes exist because the labs
+   * demonstrate them - identity mapping and demand paging are worth seeing on
+   * their own before the two are combined into real address spaces.
    */
   readonly mode?: 'identity' | 'demand' | 'isolated';
   readonly pageSizeBytes?: number;
@@ -104,8 +103,27 @@ export interface NovaRuntime {
   getStatus(): KernelStatus;
   /** Live CPU register snapshot (read-only; for the debugger). */
   getRegisters(): RegisterFileSnapshot;
-  /** Read a 32-bit word from memory (read-only; for the debugger). Null if out of bounds. */
+  /**
+   * Read a 32-bit word of physical memory (read-only; for the debugger). Null
+   * if out of bounds. This is what RAM holds, which under isolation is not
+   * what any process sees - `readWordFor` is usually what a debugger wants.
+   */
   readWord(address: number): number | null;
+  /**
+   * Read a 32-bit word at an address as process `pid` sees it.
+   *
+   * With address spaces this resolves the address through that process's
+   * mapping; without them a process's addresses are already physical, so it
+   * reads straight through. Null when the process's space does not map the
+   * address - which is the honest answer, since the process could not read it
+   * either.
+   *
+   * The translation deliberately does not go through the MMU. Inspecting a
+   * program must not change it: a debugger read that went through `translate`
+   * would fill the TLB, set referenced bits, and count faults, so the act of
+   * looking would alter the statistics being looked at.
+   */
+  readWordFor(pid: ProcessId, address: number): number | null;
   getOutput(): string;
   getOutputLines(): string[];
   getEvents(): readonly DomainEvent[];
@@ -171,7 +189,20 @@ export function createNovaRuntime(options: NovaRuntimeOptions = {}): NovaRuntime
    */
   const pagingOption = options.paging;
   const pagingOptions = typeof pagingOption === 'object' ? pagingOption : {};
-  const mode = pagingOption ? (pagingOptions.mode ?? 'identity') : null;
+  /*
+   * Processes run in their own address spaces unless something asks otherwise.
+   * `paging: false` turns translation off entirely and puts them back on raw
+   * physical addresses; `paging: true` still means the identity mapping the
+   * labs demonstrate.
+   */
+  const mode =
+    pagingOption === false
+      ? null
+      : pagingOption === undefined
+        ? 'isolated'
+        : pagingOption === true
+          ? 'identity'
+          : (pagingOptions.mode ?? 'identity');
 
   let spaces: AddressSpaces | null = null;
   if (mode === 'isolated') {
@@ -310,6 +341,12 @@ export function createNovaRuntime(options: NovaRuntimeOptions = {}): NovaRuntime
     getRegisters: () => cpu.getRegisters(),
     readWord: (address) => {
       const result = memory.readWord(asAddress(address));
+      return result.ok ? result.value : null;
+    },
+    readWordFor: (pid, address) => {
+      const physical = spaces ? spaces.toPhysical(pid, address) : address;
+      if (physical === null) return null;
+      const result = memory.readWord(asAddress(physical));
       return result.ok ? result.value : null;
     },
     getOutput: () => output.getText(),

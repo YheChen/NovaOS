@@ -83,14 +83,24 @@ export interface VirtualRange {
 
 /**
  * Page 0 is deliberately left unmapped, so a null dereference has nowhere to
- * land. The shared region goes last, above a default 4 KB stack.
+ * land.
+ *
+ * These are where each range would like to start, not where it must. A
+ * process's segments are packed in order and a range that would run into the
+ * next one pushes it up, so a program whose code is larger than the gap still
+ * maps - see `rangesFor`.
+ *
+ * The shared window is the exception: it sits below the segments, on the
+ * first mapped page, precisely because it cannot move. It has to land at the
+ * same virtual base in every process for `shared(i)` to name the same word to
+ * all of them, and anything above the segments would shift with their sizes.
  */
 const DEFAULT_LAYOUT: VirtualMapLayout = {
   codeBase: 0x1000,
   dataBase: 0x2000,
   heapBase: 0x3000,
   stackBase: 0x4000,
-  sharedBase: 0x5000,
+  sharedBase: 0x100,
 };
 
 const RW: PagePermissions = { read: true, write: true, execute: false };
@@ -126,18 +136,19 @@ export function createAddressSpaces(
   /** The kernel's shared region, once it has declared one. */
   let shared: SharedRegion | null = null;
 
+  const alignUp = (n: number): number => Math.ceil(n / pageSizeBytes) * pageSizeBytes;
+
+  /*
+   * Where the process's own segments begin: above the shared window, which is
+   * pinned to the first mapped page and so is the one thing already placed.
+   */
+  const segmentsBase = (): number =>
+    shared ? Math.max(layout.codeBase, alignUp(sharedBase() + shared.size)) : layout.codeBase;
+
+  const sharedBase = (): number => alignUp(Math.max(layout.sharedBase, pageSizeBytes));
+
   const rangesFor = (map: ProcessMemoryMap): VirtualRange[] => {
-    const planned: Array<[MemorySegment | null, VirtualRange['kind'], number, PagePermissions]> = [
-      [map.code, 'code', layout.codeBase, RX],
-      [map.data, 'data', layout.dataBase, RW],
-      [map.heap, 'heap', layout.heapBase, RW],
-      [map.stack, 'stack', layout.stackBase, RW],
-    ];
     const out: VirtualRange[] = [];
-    for (const [segment, kind, base, permissions] of planned) {
-      if (segment)
-        out.push({ kind, base, size: segment.size, physicalBase: segment.base, permissions });
-    }
     /*
      * Every other range is private: the same virtual address in two processes
      * points at different frames. This one is the exception, and deliberately
@@ -147,11 +158,33 @@ export function createAddressSpaces(
     if (shared) {
       out.push({
         kind: 'shared',
-        base: layout.sharedBase,
+        base: sharedBase(),
         size: shared.size,
         physicalBase: shared.base,
         permissions: RW,
       });
+    }
+
+    const planned: Array<[MemorySegment | null, VirtualRange['kind'], number, PagePermissions]> = [
+      [map.code, 'code', layout.codeBase, RX],
+      [map.data, 'data', layout.dataBase, RW],
+      [map.heap, 'heap', layout.heapBase, RW],
+      [map.stack, 'stack', layout.stackBase, RW],
+    ];
+    /*
+     * The layout's bases are preferences, not promises. A program whose code
+     * is bigger than the gap to the data base would otherwise be mapped over
+     * itself, so each range starts at its preferred base or at the end of the
+     * one before it, whichever is higher. Two processes running the same
+     * program have the same segment sizes and so get the same layout, which is
+     * what isolation is demonstrated against.
+     */
+    let next = segmentsBase();
+    for (const [segment, kind, preferred, permissions] of planned) {
+      if (!segment) continue;
+      const base = Math.max(preferred, next);
+      out.push({ kind, base, size: segment.size, physicalBase: segment.base, permissions });
+      next = alignUp(base + segment.size);
     }
     return out;
   };
@@ -200,11 +233,13 @@ export function createAddressSpaces(
     }
 
     /*
-     * The virtual layout is fixed while segment sizes are not, so a large
-     * enough segment can run into the base of the next one. Two ranges over
-     * the same page means the second mapping silently replaces the first, and
-     * the process reads another of its own segments through a pointer that
-     * looks right. Refuse instead.
+     * An assertion, not a code path anybody should reach: `rangesFor` packs
+     * each range above the one before it and keeps the shared window below
+     * them all, so no two can share a page. It stays because the failure it
+     * catches is silent - the second `table.map` would quietly replace the
+     * first, and the process would read one of its own segments through a
+     * pointer that looks perfectly right. A future change to the layout gets
+     * an error instead of corruption.
      */
     for (let i = 0; i < ranges.length; i += 1) {
       for (let j = i + 1; j < ranges.length; j += 1) {
@@ -242,9 +277,10 @@ export function createAddressSpaces(
 
     spaces.set(pid as number, ranges);
 
+    const code = ranges.find((r) => r.kind === 'code');
     const stack = ranges.find((r) => r.kind === 'stack');
     return ok({
-      entry: layout.codeBase,
+      entry: code ? code.base : segmentsBase(),
       stackTop: stack ? stack.base + stack.size : layout.stackBase,
     });
   }

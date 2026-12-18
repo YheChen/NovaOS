@@ -781,7 +781,21 @@ export function createKernel(deps: KernelDeps): Kernel {
 
     getSchedulerSnapshot: () => scheduler.snapshot(),
     getMemoryMap: () => memory.memoryMap(),
-    getHeapBlocks: (pid) => heapFor(pid)?.blocks() ?? [],
+    /*
+     * The heap view has to agree with the pointers the process is holding. A
+     * block's `start` comes from the allocator, which only knows physical
+     * addresses, while `malloc` hands the process the translated one - so a
+     * visualizer showing the raw starts would label every block with an
+     * address that appears nowhere in the running program.
+     */
+    getHeapBlocks(pid) {
+      const blocks = heapFor(pid)?.blocks() ?? [];
+      if (!addressSpace) return blocks;
+      return blocks.map((block) => {
+        const virtual = addressSpace.toVirtual(pid, block.start);
+        return virtual === null ? block : { ...block, start: virtual };
+      });
+    },
 
     getSnapshot() {
       return {

@@ -132,8 +132,24 @@ export function createDebugger(program: DebugProgram, config: ReplayConfig = {})
   const isTerminated = (): boolean => state === 'terminated';
   const toRel = (absolute: number): number => absolute - base;
 
+  /**
+   * Read a word the way the debuggee sees it.
+   *
+   * The debuggee runs in its own address space, so every address the debugger
+   * handles - a frame pointer out of a register, a `malloc` pointer, an
+   * address the user typed into a watch - is one of its virtual addresses.
+   * Reading physical memory with one of those would show whatever happens to
+   * live at that number in RAM, which belongs to somebody else.
+   */
+  const read = (address: number): number | null => runtime.readWordFor(pid, address);
+
   function buildRuntime(): void {
-    runtime = createNovaRuntime({ scheduler: 'fifo', seed: 1, maxSteps });
+    runtime = createNovaRuntime({
+      scheduler: 'fifo',
+      seed: 1,
+      maxSteps,
+      paging: { mode: 'isolated' },
+    });
     runtime.boot();
     pid = runtime.spawn('debuggee', {
       entryPoint: program.bytecode.entryPoint,
@@ -202,7 +218,7 @@ export function createDebugger(program: DebugProgram, config: ReplayConfig = {})
   function evalTruthy(expression: string): boolean {
     const r = evaluateExpression(expression, {
       registers: registers(),
-      readWord: runtime.readWord,
+      readWord: read,
     });
     return r.ok && r.value !== 0;
   }
@@ -288,7 +304,7 @@ export function createDebugger(program: DebugProgram, config: ReplayConfig = {})
     let bp = regs.bp; // absolute stack address
     let framePc = currentPc; // relative code address
     for (let i = 0; i < 64; i += 1) {
-      const retAbs = runtime.readWord(bp + 4);
+      const retAbs = read(bp + 4);
       const ret = retAbs === null ? null : toRel(retAbs);
       const name = funcAt(framePc);
       frames.push({
@@ -301,7 +317,7 @@ export function createDebugger(program: DebugProgram, config: ReplayConfig = {})
         sourceLine: lineForAddress(framePc),
       });
       if (name === '_start' || retAbs === null) break;
-      const savedBp = runtime.readWord(bp);
+      const savedBp = read(bp);
       if (savedBp === null || savedBp <= bp) break; // stack grows down; caller BP is higher
       framePc = toRel(retAbs);
       bp = savedBp;
@@ -314,7 +330,7 @@ export function createDebugger(program: DebugProgram, config: ReplayConfig = {})
     return watches.map((expression) => {
       const r = evaluateExpression(expression, {
         registers: registers(),
-        readWord: runtime.readWord,
+        readWord: read,
       });
       if (r.ok) {
         return { expression, value: String(r.value), type: 'int', available: true };
@@ -495,7 +511,12 @@ export function createDebugger(program: DebugProgram, config: ReplayConfig = {})
     },
     getTotalSteps() {
       if (totalSteps === null) {
-        const rt = createNovaRuntime({ scheduler: 'fifo', seed: 1, maxSteps });
+        const rt = createNovaRuntime({
+          scheduler: 'fifo',
+          seed: 1,
+          maxSteps,
+          paging: { mode: 'isolated' },
+        });
         rt.boot();
         rt.spawn('count', {
           entryPoint: program.bytecode.entryPoint,
@@ -508,7 +529,7 @@ export function createDebugger(program: DebugProgram, config: ReplayConfig = {})
 
     lineForAddress,
     addressesForLine,
-    readWord: (address) => runtime.readWord(address),
+    readWord: read,
     getProcessView() {
       const table = runtime.getProcessTable();
       const sched = runtime.getSchedulerSnapshot();
