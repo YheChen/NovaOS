@@ -3,6 +3,7 @@ import { createSimulationClock, processId } from '@novaos/shared';
 import { compileToyC } from '@novaos/compiler';
 import { createAddressSpaces } from './address-space';
 import { createNovaRuntime } from './runtime';
+import { createProgramRunner } from './runner';
 import type { ProgramImage } from './program';
 
 const HELLO = `int main() {
@@ -187,5 +188,55 @@ describe('a process running in its own address space', () => {
 
     // Both run at identical virtual addresses, interleaved, and both are right.
     expect(rt.getOutputLines().filter((l) => l === '15')).toHaveLength(2);
+  });
+});
+
+describe('a process that faults', () => {
+  it('reports a divide by zero instead of dying silently', () => {
+    const report = createProgramRunner().run(
+      'divide.c',
+      'int main() { int a = 5; int b = 0; print(a / b); return 0; }',
+    );
+
+    /*
+     * The kernel always recorded this on the PCB; nothing read it. A program
+     * that divided by zero used to report ok with no output and no reason.
+     */
+    expect(report.ok).toBe(false);
+    expect(report.fault).not.toBeNull();
+    expect(report.fault?.message).toContain('Division by zero');
+  });
+
+  it('reports a clean run as a clean run', () => {
+    const report = createProgramRunner().run('ok.c', 'int main() { print(7); return 0; }');
+    expect(report.ok).toBe(true);
+    expect(report.fault).toBeNull();
+    expect(report.output).toBe('7\n');
+  });
+
+  it('kills the process that used a wild pointer and leaves its neighbour alone', () => {
+    // Address 100 is in page 0, which no process maps, so this is a pointer
+    // that looks plausible and belongs to nobody.
+    const wild = compile('int main() { poke(100, 7); print(111); return 0; }');
+    const bystander = compile('int main() { print(222); return 0; }');
+
+    const rt = createNovaRuntime({
+      scheduler: 'round-robin',
+      quantumTicks: 4,
+      maxSteps: 400_000,
+      paging: { mode: 'isolated' },
+    });
+    rt.boot();
+    const bad = rt.spawn('wild', wild);
+    const good = rt.spawn('bystander', bystander);
+    rt.run();
+
+    const kernel = rt.getKernel();
+    expect(kernel.getProcess(bad)?.fault?.message).toContain('violates page permissions');
+    expect(kernel.getProcess(good)?.fault).toBeNull();
+
+    // The wild write never landed, so the bystander ran to completion and the
+    // faulting process never reached its own print.
+    expect(rt.getOutput()).toBe('222\n');
   });
 });

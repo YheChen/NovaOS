@@ -54,6 +54,14 @@ export interface PagingRuntimeOptions {
    * process but still maps frame N to page N; `isolated` gives each process
    * its own page table over a shared virtual layout, so the same virtual
    * address in two processes resolves to different physical memory.
+   *
+   * `isolated` is not yet the default because two syscalls still hand out raw
+   * physical addresses that no address space maps: `malloc` returns an offset
+   * into the process's heap segment, and `shared` returns the base of the
+   * shared-memory region. A program that pokes either address faults. Making
+   * them return virtual addresses - and mapping the shared region into every
+   * address space, which is what shared memory means - is what that flip waits
+   * on.
    */
   readonly mode?: 'identity' | 'demand' | 'isolated';
   readonly pageSizeBytes?: number;

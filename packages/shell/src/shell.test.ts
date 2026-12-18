@@ -3,12 +3,18 @@ import { createSimulationClock } from '@novaos/shared';
 import { createTestEventBus } from '@novaos/testing';
 import {
   createFileSystem,
+  fsContext,
   DEFAULT_USER,
   DEFAULT_HOME,
   type AbsolutePath,
 } from '@novaos/filesystem';
 import { createShell } from './shell';
-import { createStaticSystemInspector, type ShellContext, type SystemInspector } from './context';
+import {
+  createStaticSystemInspector,
+  type ProgramRunner,
+  type ShellContext,
+  type SystemInspector,
+} from './context';
 
 const inspector: SystemInspector = createStaticSystemInspector({
   processes: [
@@ -159,5 +165,56 @@ describe('shell — autocomplete', () => {
     const h = harness();
     const result = h.shell.complete('cat READ', 8, h.context());
     expect(result.items.map((i) => i.value)).toContain('README.txt');
+  });
+});
+
+describe('run reports a process that died on a fault', () => {
+  /** A runner whose program prints a line and then dies. */
+  const faultingRunner: ProgramRunner = {
+    compile: () => ({
+      ok: true,
+      language: 'toy-c',
+      instructionCount: 1,
+      entryPoint: 0,
+      diagnostics: [],
+    }),
+    run: () => ({
+      ok: false,
+      output: 'before the crash\n',
+      exitCode: null,
+      fault: { code: 'cpu/divide-by-zero', message: 'Division by zero.', tick: 16 },
+      diagnostics: [],
+    }),
+  };
+
+  function runShell(input: string) {
+    const clock = createSimulationClock();
+    const filesystem = createFileSystem({ clock });
+    const shell = createShell();
+    const context: ShellContext = {
+      user: DEFAULT_USER,
+      cwd: DEFAULT_HOME,
+      home: DEFAULT_HOME,
+      filesystem,
+      clock,
+      runner: faultingRunner,
+    };
+    filesystem.writeText(
+      `${DEFAULT_HOME}/boom.c` as AbsolutePath,
+      'int main() { return 1/0; }',
+      fsContext(DEFAULT_HOME, DEFAULT_USER),
+    );
+    return shell.execute(input, context);
+  }
+
+  it('prints what the program managed to print, then why it died', () => {
+    const result = runShell('run boom.c');
+    const text = result.output.map((l) => l.text);
+
+    // Output first: a program that printed before dying should not lose it.
+    expect(text).toContain('before the crash');
+    expect(text.some((l) => l.includes('Division by zero.'))).toBe(true);
+    expect(text.some((l) => l.includes('cpu/divide-by-zero'))).toBe(true);
+    expect(result.exitCode).toBe(1);
   });
 });

@@ -19,10 +19,26 @@ export interface CompileReport {
   readonly diagnostics: RunnerDiagnostic[];
 }
 
+/** Why a process died, when it died badly. */
+export interface RunnerFault {
+  readonly code: string;
+  readonly message: string;
+  readonly tick: number;
+}
+
 export interface RunReport {
+  /** False when the program failed to build, or died on a fault. */
   readonly ok: boolean;
   readonly output: string;
   readonly exitCode: number | null;
+  /**
+   * The fault that killed the process, or null if it ran to completion.
+   *
+   * A faulting process used to be indistinguishable from a successful one
+   * here: the kernel recorded the fault on the PCB, but nothing read it, so a
+   * program that divided by zero reported `ok` with no output and no reason.
+   */
+  readonly fault: RunnerFault | null;
   readonly diagnostics: RunnerDiagnostic[];
 }
 
@@ -106,7 +122,13 @@ export function createProgramRunner(): ProgramRunner {
     run(path, source) {
       const built = build(path, source);
       if (!built.bytecode) {
-        return { ok: false, output: '', exitCode: null, diagnostics: built.diagnostics };
+        return {
+          ok: false,
+          output: '',
+          exitCode: null,
+          fault: null,
+          diagnostics: built.diagnostics,
+        };
       }
 
       const runtime = createNovaRuntime({ scheduler: 'round-robin', quantumTicks: 8 });
@@ -118,10 +140,14 @@ export function createProgramRunner(): ProgramRunner {
       });
       runtime.run();
       const process = runtime.getKernel().getProcess(pid);
+      const fault = process?.fault ?? null;
       return {
-        ok: true,
+        ok: fault === null,
         output: runtime.getOutput(),
         exitCode: process?.exitCode ?? null,
+        fault: fault
+          ? { code: fault.code, message: fault.message, tick: Number(fault.tick) }
+          : null,
         diagnostics: built.diagnostics,
       };
     },
