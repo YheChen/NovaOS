@@ -111,10 +111,20 @@ export interface CompileReport {
   readonly diagnostics: RunnerDiagnostic[];
 }
 
+/** Why a process died, when it died badly. */
+export interface RunnerFault {
+  readonly code: string;
+  readonly message: string;
+  readonly tick: number;
+}
+
 export interface RunReport {
+  /** False when the program failed to build, or died on a fault. */
   readonly ok: boolean;
   readonly output: string;
   readonly exitCode: number | null;
+  /** The fault that killed the process, or null if it ran to completion. */
+  readonly fault?: RunnerFault | null;
   readonly diagnostics: RunnerDiagnostic[];
 }
 

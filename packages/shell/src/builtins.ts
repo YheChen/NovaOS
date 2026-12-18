@@ -339,9 +339,18 @@ export function registerBuiltins(registry: CommandRegistry): void {
       if (!source.ok) return errOut([diagnosticLine(`run: ${source.error.message}`)]);
       const report = ctx.runner.run(path, source.value);
       const lines: OutputLine[] = report.diagnostics.map((d) => renderDiagnostic(path, d));
-      if (!report.ok) return { exitCode: 1, lines };
+      // A program that failed to build produced nothing to show.
+      if (!report.ok && !report.fault) return { exitCode: 1, lines };
+
+      // Whatever the program printed before it died is worth seeing, so the
+      // output goes out first and the fault is reported after it.
       const out = report.output.endsWith('\n') ? report.output.slice(0, -1) : report.output;
       if (out.length > 0) for (const l of out.split('\n')) lines.push(stdout(l));
+
+      if (report.fault) {
+        lines.push(diagnosticLine(`${path}: ${report.fault.message} (${report.fault.code})`));
+        return { exitCode: 1, lines };
+      }
       return { exitCode: report.exitCode ?? 0, lines };
     },
   });
