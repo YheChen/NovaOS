@@ -1,3 +1,5 @@
+export * from './model-checker';
+export * from './models';
 export * from './mutex';
 export * from './semaphore';
 export * from './race-demo';
