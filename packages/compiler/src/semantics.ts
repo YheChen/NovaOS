@@ -71,6 +71,13 @@ const BUILTINS: Record<string, FunctionSymbol> = {
   receive: { name: 'receive', returnType: INT, parameters: [{ name: 'pipe', type: INT }] },
 };
 
+/**
+ * Callees the code generator lowers inline or as a syscall rather than a real
+ * `CALL`. The register allocator needs the same list: a real call clobbers
+ * every register, an inline builtin does not.
+ */
+export const BUILTIN_NAMES: ReadonlySet<string> = new Set(Object.keys(BUILTINS));
+
 export function analyze(program: ProgramNode): SemanticResult {
   const diagnostics: Diagnostic[] = [];
   const types = new Map<AstNodeId, ToyType>();
