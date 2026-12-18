@@ -1,7 +1,7 @@
 import { diagnostic, type Diagnostic, type SourceSpan } from '@novaos/shared';
 import type { BinaryOperator } from './ast';
 import type { IRFunction, IRInstruction, IRModule, IRTerminator } from './ir';
-import { allocateTempSlots } from './slots';
+import { allocateRegisters, SCRATCH_A, SCRATCH_B } from './registers';
 
 export interface CodegenResult {
   readonly asm: string;
@@ -59,11 +59,26 @@ export function generateAssembly(module: IRModule): CodegenResult {
   return { asm: lines.join('\n'), lineSpans, diagnostics };
 }
 
-function lowerFunction(
-  fn: IRFunction,
-  emit: (text: string, span?: SourceSpan | null) => void,
-  diagnostics: Diagnostic[],
-): void {
+type Emit = (text: string, span?: SourceSpan | null) => void;
+
+/**
+ * How a temporary is reached: either it lives in a register, or it has to be
+ * moved through one.
+ */
+interface Values {
+  /** A register holding the temporary's value, loading it into `scratch` if spilled. */
+  read(temp: number, scratch: number, span: SourceSpan | null): string;
+  /** The register to compute a result into: its own, or `scratch` to be stored after. */
+  target(temp: number, scratch: number): string;
+  /** Store a result back, when it was computed into a scratch register. */
+  commit(temp: number, scratch: number, span: SourceSpan | null): void;
+  /** Put a temporary into one specific register, for a syscall argument. */
+  into(temp: number, register: number, span: SourceSpan | null): void;
+  /** Move a specific register into a temporary's home, storing it if spilled. */
+  from(temp: number, register: number, span: SourceSpan | null): void;
+}
+
+function lowerFunction(fn: IRFunction, emit: Emit, diagnostics: Diagnostic[]): void {
   // Lay out locals accounting for array sizes; each local starts at a slot equal
   // to the sum of the sizes of the locals before it.
   const slotStart: number[] = [];
@@ -72,10 +87,13 @@ function lowerFunction(
     slotStart[l.id] = localSlots;
     localSlots += l.size;
   }
-  // Temporaries share a slot whenever their live ranges do not overlap, so the
-  // frame is sized by how many values are live at once rather than by how many
-  // expressions the function contains.
-  const allocation = allocateTempSlots(fn);
+
+  /*
+   * Temporaries live in registers where one is free, and share stack slots
+   * where none is. Only what spills costs a slot, so the frame is sized by the
+   * values that could not be kept in the register file.
+   */
+  const allocation = allocateRegisters(fn);
   const slotCount = localSlots + allocation.slotCount;
   if (slotCount > MAX_SLOTS) {
     diagnostics.push(
@@ -96,174 +114,228 @@ function lowerFunction(
     const slot = allocation.slotOf[tempId];
     return off(localSlots + (slot !== undefined && slot >= 0 ? slot : 0));
   };
+  const homeOf = (tempId: number): number => {
+    const r = allocation.regOf[tempId];
+    return r !== undefined && r >= 0 ? r : -1;
+  };
+
+  const values: Values = {
+    read(temp, scratch, span) {
+      const home = homeOf(temp);
+      if (home >= 0) return `R${home}`;
+      emit(`  LOAD R${scratch}, BP, ${tempOff(temp)}`, span);
+      return `R${scratch}`;
+    },
+    target(temp, scratch) {
+      const home = homeOf(temp);
+      return `R${home >= 0 ? home : scratch}`;
+    },
+    commit(temp, scratch, span) {
+      if (homeOf(temp) < 0) emit(`  STORE R${scratch}, BP, ${tempOff(temp)}`, span);
+    },
+    into(temp, register, span) {
+      const home = homeOf(temp);
+      if (home === register) return;
+      if (home >= 0) emit(`  MOVR R${register}, R${home}`, span);
+      else emit(`  LOAD R${register}, BP, ${tempOff(temp)}`, span);
+    },
+    from(temp, register, span) {
+      const home = homeOf(temp);
+      if (home === register) return;
+      if (home >= 0) emit(`  MOVR R${home}, R${register}`, span);
+      else emit(`  STORE R${register}, BP, ${tempOff(temp)}`, span);
+    },
+  };
 
   emit(`${fn.name}:`, fn.sourceSpan);
   // Prologue.
   emit('  PUSH BP');
   emit('  MOVR BP, SP');
   if (frameBytes > 0) {
-    emit(`  LDI R0, ${frameBytes}`);
-    emit('  SUB SP, SP, R0');
+    emit(`  LDI R${SCRATCH_A}, ${frameBytes}`);
+    emit(`  SUB SP, SP, R${SCRATCH_A}`);
   }
   // Copy parameters from the caller frame into their local slots.
   for (let i = 0; i < fn.paramCount; i += 1) {
-    emit(`  LOAD R0, BP, ${8 + 4 * i}`);
-    emit(`  STORE R0, BP, ${localOff(i)}`);
+    emit(`  LOAD R${SCRATCH_A}, BP, ${8 + 4 * i}`);
+    emit(`  STORE R${SCRATCH_A}, BP, ${localOff(i)}`);
   }
 
   for (const block of fn.blocks) {
     emit(`${block.label}:`);
-    for (const ins of block.instructions) lowerInstruction(ins, emit, tempOff, localOff);
-    lowerTerminator(block.terminator, fn, emit, tempOff);
+    for (const ins of block.instructions) lowerInstruction(ins, emit, values, localOff);
+    lowerTerminator(block.terminator, fn, emit, values);
   }
 }
 
 function lowerInstruction(
   ins: IRInstruction,
-  emit: (text: string, span?: SourceSpan | null) => void,
-  tempOff: (t: number) => number,
+  emit: Emit,
+  v: Values,
   localOff: (l: number) => number,
 ): void {
   const s = ins.span;
   switch (ins.kind) {
-    case 'const':
+    case 'const': {
+      const dest = v.target(ins.target, SCRATCH_A);
       if (ins.value <= 255) {
-        emit(`  MOV R0, ${ins.value}`, s);
+        emit(`  MOV ${dest}, ${ins.value}`, s);
       } else if (ins.value <= 0xffff) {
-        emit(`  LDI R0, ${ins.value}`, s);
+        emit(`  LDI ${dest}, ${ins.value}`, s);
       } else {
-        // Compose a full 32-bit constant: R0 = (high << 16) + low.
-        emit(`  LDI R1, ${ins.value & 0xffff}`, s);
-        emit(`  LDIH R0, ${(ins.value >>> 16) & 0xffff}`, s);
-        emit('  ADD R0, R0, R1', s);
+        // Compose a full 32-bit constant: dest = (high << 16) + low.
+        emit(`  LDI R${SCRATCH_B}, ${ins.value & 0xffff}`, s);
+        emit(`  LDIH ${dest}, ${(ins.value >>> 16) & 0xffff}`, s);
+        emit(`  ADD ${dest}, ${dest}, R${SCRATCH_B}`, s);
       }
-      emit(`  STORE R0, BP, ${tempOff(ins.target)}`, s);
-      break;
-    case 'load':
-      emit(`  LOAD R0, BP, ${localOff(ins.local)}`, s);
-      emit(`  STORE R0, BP, ${tempOff(ins.target)}`, s);
-      break;
-    case 'store':
-      emit(`  LOAD R0, BP, ${tempOff(ins.value)}`, s);
-      emit(`  STORE R0, BP, ${localOff(ins.local)}`, s);
-      break;
-    case 'binary':
-      emit(`  LOAD R0, BP, ${tempOff(ins.left)}`, s);
-      emit(`  LOAD R1, BP, ${tempOff(ins.right)}`, s);
-      emit(`  ${BINARY_OPCODE[ins.op]} R0, R0, R1`, s);
-      emit(`  STORE R0, BP, ${tempOff(ins.target)}`, s);
-      break;
-    case 'unary':
-      emit(`  LOAD R0, BP, ${tempOff(ins.operand)}`, s);
-      emit(ins.op === '-' ? '  NEG R0, R0' : '  NOT R0, R0', s);
-      emit(`  STORE R0, BP, ${tempOff(ins.target)}`, s);
-      break;
-    case 'call': {
-      // Dynamic-memory builtins compile to syscalls / direct memory access.
-      if (ins.callee === 'malloc' || ins.callee === 'free') {
-        emit(`  LOAD R0, BP, ${tempOff(ins.args[0] as number)}`, s);
-        emit(ins.callee === 'malloc' ? '  SYSCALL 1' : '  SYSCALL 2', s);
-        if (ins.target !== null) emit(`  STORE R0, BP, ${tempOff(ins.target)}`, s);
-        break;
-      }
-      if (ins.callee === 'peek') {
-        emit(`  LOAD R1, BP, ${tempOff(ins.args[0] as number)}`, s); // R1 = address
-        emit('  LOAD R0, R1, 0', s); // R0 = mem[address]
-        if (ins.target !== null) emit(`  STORE R0, BP, ${tempOff(ins.target)}`, s);
-        break;
-      }
-      if (ins.callee === 'poke') {
-        emit(`  LOAD R1, BP, ${tempOff(ins.args[0] as number)}`, s); // R1 = address
-        emit(`  LOAD R0, BP, ${tempOff(ins.args[1] as number)}`, s); // R0 = value
-        emit('  STORE R0, R1, 0', s); // mem[address] = value
-        break;
-      }
-      // Scheduling builtins trap to the kernel: sleep(ticks) and yield().
-      if (ins.callee === 'sleep') {
-        emit(`  LOAD R0, BP, ${tempOff(ins.args[0] as number)}`, s); // R0 = ticks
-        emit('  SYSCALL 5', s);
-        break;
-      }
-      if (ins.callee === 'yield') {
-        emit('  SYSCALL 6', s);
-        break;
-      }
-      // Concurrency builtins: lock(id) / unlock(id) trap to the kernel mutex.
-      if (ins.callee === 'lock' || ins.callee === 'unlock') {
-        emit(`  LOAD R0, BP, ${tempOff(ins.args[0] as number)}`, s); // R0 = mutex id
-        emit(ins.callee === 'lock' ? '  SYSCALL 7' : '  SYSCALL 8', s);
-        break;
-      }
-      // shared(index) returns the address of a shared-memory word.
-      if (ins.callee === 'shared') {
-        emit(`  LOAD R0, BP, ${tempOff(ins.args[0] as number)}`, s); // R0 = index
-        emit('  SYSCALL 9', s);
-        if (ins.target !== null) emit(`  STORE R0, BP, ${tempOff(ins.target)}`, s);
-        break;
-      }
-      // IPC builtins: send(pipe, value) and receive(pipe) via the kernel pipes.
-      if (ins.callee === 'send') {
-        emit(`  LOAD R0, BP, ${tempOff(ins.args[0] as number)}`, s); // R0 = pipe
-        emit(`  LOAD R1, BP, ${tempOff(ins.args[1] as number)}`, s); // R1 = value
-        emit('  SYSCALL 10', s);
-        break;
-      }
-      if (ins.callee === 'receive') {
-        emit(`  LOAD R0, BP, ${tempOff(ins.args[0] as number)}`, s); // R0 = pipe
-        emit('  SYSCALL 11', s);
-        if (ins.target !== null) emit(`  STORE R0, BP, ${tempOff(ins.target)}`, s);
-        break;
-      }
-      // Push arguments right-to-left; argument i is read by the callee at [BP+8+4i].
-      for (let i = ins.args.length - 1; i >= 0; i -= 1) {
-        emit(`  LOAD R0, BP, ${tempOff(ins.args[i] as number)}`, s);
-        emit('  PUSH R0', s);
-      }
-      emit(`  CALL ${ins.callee}`, s);
-      if (ins.args.length > 0) {
-        emit(`  LDI R1, ${ins.args.length * 4}`, s);
-        emit('  ADD SP, SP, R1', s);
-      }
-      if (ins.target !== null) emit(`  STORE R0, BP, ${tempOff(ins.target)}`, s);
+      v.commit(ins.target, SCRATCH_A, s);
       break;
     }
-    case 'loadElem':
-      emit(`  LOAD R1, BP, ${tempOff(ins.index)}`, s); // R1 = index
-      emit('  MOV R2, 2', s);
-      emit('  SHL R1, R1, R2', s); // R1 = index * 4
-      emit('  MOVR R0, BP', s);
-      emit('  SUB R0, R0, R1', s); // R0 = BP - index*4
-      emit(`  LOAD R0, R0, ${localOff(ins.local)}`, s); // R0 = array[index]
-      emit(`  STORE R0, BP, ${tempOff(ins.target)}`, s);
+    case 'load': {
+      const dest = v.target(ins.target, SCRATCH_A);
+      emit(`  LOAD ${dest}, BP, ${localOff(ins.local)}`, s);
+      v.commit(ins.target, SCRATCH_A, s);
       break;
-    case 'storeElem':
-      emit(`  LOAD R1, BP, ${tempOff(ins.index)}`, s);
-      emit('  MOV R2, 2', s);
-      emit('  SHL R1, R1, R2', s); // R1 = index * 4
-      emit('  MOVR R0, BP', s);
-      emit('  SUB R0, R0, R1', s); // R0 = BP - index*4
-      emit(`  LOAD R2, BP, ${tempOff(ins.value)}`, s); // R2 = value
-      emit(`  STORE R2, R0, ${localOff(ins.local)}`, s); // array[index] = value
+    }
+    case 'store': {
+      const src = v.read(ins.value, SCRATCH_A, s);
+      emit(`  STORE ${src}, BP, ${localOff(ins.local)}`, s);
       break;
-    case 'print':
-      emit(`  LOAD R0, BP, ${tempOff(ins.value)}`, s);
+    }
+    case 'binary': {
+      const left = v.read(ins.left, SCRATCH_A, s);
+      const right = v.read(ins.right, SCRATCH_B, s);
+      // Both sources are read before the destination is written, so a
+      // destination that reuses one of them is safe.
+      const dest = v.target(ins.target, SCRATCH_A);
+      emit(`  ${BINARY_OPCODE[ins.op]} ${dest}, ${left}, ${right}`, s);
+      v.commit(ins.target, SCRATCH_A, s);
+      break;
+    }
+    case 'unary': {
+      const operand = v.read(ins.operand, SCRATCH_A, s);
+      const dest = v.target(ins.target, SCRATCH_A);
+      emit(ins.op === '-' ? `  NEG ${dest}, ${operand}` : `  NOT ${dest}, ${operand}`, s);
+      v.commit(ins.target, SCRATCH_A, s);
+      break;
+    }
+    case 'call': {
+      lowerCall(ins, emit, v, localOff);
+      break;
+    }
+    case 'loadElem': {
+      const index = v.read(ins.index, SCRATCH_A, s);
+      emit(`  MOV R${SCRATCH_B}, 2`, s);
+      emit(`  SHL R${SCRATCH_B}, ${index}, R${SCRATCH_B}`, s); // scratch B = index * 4
+      emit(`  MOVR R${SCRATCH_A}, BP`, s);
+      emit(`  SUB R${SCRATCH_A}, R${SCRATCH_A}, R${SCRATCH_B}`, s); // A = BP - index*4
+      // Scratch B is free again: its value was consumed by the subtraction.
+      const dest = v.target(ins.target, SCRATCH_B);
+      emit(`  LOAD ${dest}, R${SCRATCH_A}, ${localOff(ins.local)}`, s);
+      v.commit(ins.target, SCRATCH_B, s);
+      break;
+    }
+    case 'storeElem': {
+      const index = v.read(ins.index, SCRATCH_A, s);
+      emit(`  MOV R${SCRATCH_B}, 2`, s);
+      emit(`  SHL R${SCRATCH_B}, ${index}, R${SCRATCH_B}`, s);
+      emit(`  MOVR R${SCRATCH_A}, BP`, s);
+      emit(`  SUB R${SCRATCH_A}, R${SCRATCH_A}, R${SCRATCH_B}`, s);
+      const value = v.read(ins.value, SCRATCH_B, s);
+      emit(`  STORE ${value}, R${SCRATCH_A}, ${localOff(ins.local)}`, s);
+      break;
+    }
+    case 'print': {
+      v.into(ins.value, SCRATCH_A, s);
       emit('  SYSCALL 0', s);
       break;
+    }
   }
 }
 
-function lowerTerminator(
-  term: IRTerminator,
-  fn: IRFunction,
-  emit: (text: string, span?: SourceSpan | null) => void,
-  tempOff: (t: number) => number,
+/**
+ * Calls, in three flavours: builtins that become a syscall, builtins that
+ * become direct memory access, and real calls into compiled code.
+ */
+function lowerCall(
+  ins: Extract<IRInstruction, { kind: 'call' }>,
+  emit: Emit,
+  v: Values,
+  localOff: (l: number) => number,
 ): void {
+  const s = ins.span;
+  const arg = (i: number): number => ins.args[i] as number;
+
+  // A syscall reads its arguments from R0 (and R1), and writes only R0.
+  const syscall = (id: number, argCount: number): void => {
+    if (argCount > 0) v.into(arg(0), SCRATCH_A, s);
+    if (argCount > 1) v.into(arg(1), SCRATCH_B, s);
+    emit(`  SYSCALL ${id}`, s);
+    if (ins.target !== null) v.from(ins.target, SCRATCH_A, s);
+  };
+
+  switch (ins.callee) {
+    case 'malloc':
+      return syscall(1, 1);
+    case 'free':
+      return syscall(2, 1);
+    case 'sleep':
+      return syscall(5, 1);
+    case 'yield':
+      return syscall(6, 0);
+    case 'lock':
+      return syscall(7, 1);
+    case 'unlock':
+      return syscall(8, 1);
+    case 'shared':
+      return syscall(9, 1);
+    case 'send':
+      return syscall(10, 2);
+    case 'receive':
+      return syscall(11, 1);
+    case 'peek': {
+      const address = v.read(arg(0), SCRATCH_B, s);
+      const dest = v.target(ins.target as number, SCRATCH_A);
+      emit(`  LOAD ${dest}, ${address}, 0`, s);
+      if (ins.target !== null) v.commit(ins.target, SCRATCH_A, s);
+      return;
+    }
+    case 'poke': {
+      const address = v.read(arg(0), SCRATCH_B, s);
+      const value = v.read(arg(1), SCRATCH_A, s);
+      emit(`  STORE ${value}, ${address}, 0`, s);
+      return;
+    }
+    default:
+      break;
+  }
+
+  /*
+   * A real call. Arguments go right-to-left; argument i is read by the callee
+   * at [BP+8+4i]. Nothing live past this point is in a register - the
+   * allocator spills anything that has to survive a call - so the callee is
+   * free to use the whole register file.
+   */
+  for (let i = ins.args.length - 1; i >= 0; i -= 1) {
+    const value = v.read(arg(i), SCRATCH_A, s);
+    emit(`  PUSH ${value}`, s);
+  }
+  emit(`  CALL ${ins.callee}`, s);
+  if (ins.args.length > 0) {
+    emit(`  LDI R${SCRATCH_B}, ${ins.args.length * 4}`, s);
+    emit(`  ADD SP, SP, R${SCRATCH_B}`, s);
+  }
+  if (ins.target !== null) v.from(ins.target, SCRATCH_A, s);
+  void localOff;
+}
+
+function lowerTerminator(term: IRTerminator, fn: IRFunction, emit: Emit, v: Values): void {
   const labelOf = (id: number): string =>
     fn.blocks.find((b) => b.id === id)?.label ?? `${fn.name}_bb${id}`;
   switch (term.kind) {
     case 'return':
-      if (term.value !== null) emit(`  LOAD R0, BP, ${tempOff(term.value)}`, term.span);
-      else emit('  MOV R0, 0', term.span);
+      if (term.value !== null) v.into(term.value, SCRATCH_A, term.span);
+      else emit(`  MOV R${SCRATCH_A}, 0`, term.span);
       emit('  MOVR SP, BP', term.span);
       emit('  POP BP', term.span);
       emit('  RET', term.span);
@@ -271,10 +343,11 @@ function lowerTerminator(
     case 'jump':
       emit(`  JMP ${labelOf(term.target)}`, term.span);
       break;
-    case 'branch':
-      emit(`  LOAD R0, BP, ${tempOff(term.condition)}`, term.span);
-      emit(`  JZ R0, ${labelOf(term.elseBlock)}`, term.span);
+    case 'branch': {
+      const condition = v.read(term.condition, SCRATCH_A, term.span);
+      emit(`  JZ ${condition}, ${labelOf(term.elseBlock)}`, term.span);
       emit(`  JMP ${labelOf(term.thenBlock)}`, term.span);
       break;
+    }
   }
 }

@@ -19,6 +19,7 @@
  * same instruction.
  */
 import type { IRFunction, IRInstruction, IRTerminator, IRValueId } from './ir';
+import { BUILTIN_NAMES } from './semantics';
 
 export interface SlotAllocation {
   /** Slot index per temp id, or -1 for a temp the function never references. */
@@ -97,11 +98,28 @@ function sameSet(a: ReadonlySet<number>, b: ReadonlySet<number>): boolean {
   return true;
 }
 
+export interface InterferenceGraph {
+  /** Neighbours per temporary: the temporaries live at the same time as it. */
+  readonly interference: Map<IRValueId, Set<IRValueId>>;
+  /** Every temporary the function actually mentions. */
+  readonly referenced: Set<IRValueId>;
+  /**
+   * Temporaries whose value has to survive a real `CALL`.
+   *
+   * Every register here is caller-saved - the callee is compiled code that
+   * uses all of them freely - so a value live across a call cannot stay in
+   * one. Builtins lowered inline or to a syscall do not count: SYSCALL writes
+   * only R0, which is never handed out.
+   */
+  readonly liveAcrossCall: Set<IRValueId>;
+}
+
 /**
- * Assign each temporary of `fn` a stack slot, reusing slots whose previous
- * occupant is no longer live.
+ * Compute liveness over the control-flow graph and the interference graph that
+ * falls out of it. Both allocators are the same algorithm over a different
+ * resource, so they share this.
  */
-export function allocateTempSlots(fn: IRFunction): SlotAllocation {
+export function buildInterferenceGraph(fn: IRFunction): InterferenceGraph {
   const blocks = fn.blocks;
   const indexOfBlock = new Map<number, number>();
   blocks.forEach((block, index) => indexOfBlock.set(block.id, index));
@@ -186,6 +204,8 @@ export function allocateTempSlots(fn: IRFunction): SlotAllocation {
 
   for (const value of referenced) if (!interference.has(value)) interference.set(value, new Set());
 
+  const liveAcrossCall = new Set<IRValueId>();
+
   blocks.forEach((block, index) => {
     const live = new Set<IRValueId>(liveOut[index] ?? []);
 
@@ -194,6 +214,11 @@ export function allocateTempSlots(fn: IRFunction): SlotAllocation {
     for (let i = block.instructions.length - 1; i >= 0; i -= 1) {
       const ins = block.instructions[i];
       if (!ins) continue;
+      // Walking backwards, `live` here is what is live *after* this
+      // instruction - exactly what a call would have to preserve.
+      if (ins.kind === 'call' && !BUILTIN_NAMES.has(ins.callee)) {
+        for (const value of live) if (value !== ins.target) liveAcrossCall.add(value);
+      }
       const defined = defOf(ins);
       if (defined !== null) {
         // The result conflicts with everything still live past this point.
@@ -206,6 +231,16 @@ export function allocateTempSlots(fn: IRFunction): SlotAllocation {
       for (const read of readsOf(ins)) live.add(read);
     }
   });
+
+  return { interference, referenced, liveAcrossCall };
+}
+
+/**
+ * Assign each temporary of `fn` a stack slot, reusing slots whose previous
+ * occupant is no longer live.
+ */
+export function allocateTempSlots(fn: IRFunction): SlotAllocation {
+  const { interference, referenced } = buildInterferenceGraph(fn);
 
   // Greedy colouring, most-constrained temporaries first.
   const order = [...referenced].sort((a, b) => {
